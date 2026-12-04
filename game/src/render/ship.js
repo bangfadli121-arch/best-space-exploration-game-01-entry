@@ -1,168 +1,131 @@
-// The LUMEN skiff: a big, sharp-angled dart with a glowing cockpit, twin
-// engine flames and a particle trail. Drawn larger than the old entry's ship
-// so its silhouette reads in one frame, even shrunk.
-export class ShipRenderer {
-  constructor() {
-    this.trail = [];
-  }
+/* STARLIGHT DRIFT v3 — the LUMEN scout ship.
+   Swept manta silhouette, layered plating gradient locked to the world
+   sun, amber spine, glowing cyan canopy, twin flickering plumes,
+   port/starboard strobes and a fading ion trail. All flicker is a
+   deterministic function of mission time — never Math.random. */
+(function () {
+  'use strict';
 
-  // Call every frame while thrusting: seeds trail particles behind the ship.
-  emitTrail(ship, dt) {
-    const bx = ship.x - Math.cos(ship.angle) * 20;
-    const by = ship.y - Math.sin(ship.angle) * 20;
-    this.trail.push({
-      x: bx + (Math.random() - 0.5) * 6,
-      y: by + (Math.random() - 0.5) * 6,
-      vx: -Math.cos(ship.angle) * 60 + (Math.random() - 0.5) * 24,
-      vy: -Math.sin(ship.angle) * 60 + (Math.random() - 0.5) * 24,
-      life: 0.55,
-      max: 0.55,
-      r: 2.5 + Math.random() * 2.5,
-      hot: Math.random() < 0.6,
-    });
-    if (this.trail.length > 140) this.trail.splice(0, this.trail.length - 140);
-  }
-
-  update(dt) {
-    for (const p of this.trail) {
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.life -= dt;
-    }
-    this.trail = this.trail.filter((p) => p.life > 0);
-  }
-
-  draw(ctx, ship, t, thrusting) {
-    // Trail first (behind the ship).
-    for (const p of this.trail) {
-      const a = Math.max(0, p.life / p.max);
-      ctx.globalAlpha = a * 0.8;
-      ctx.fillStyle = p.hot ? '#ffb347' : '#67e8f9';
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.r * a, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-
+  // Ship is drawn pointing +X, length 110 world units.
+  // `scale` keeps the hero ship readable: never smaller than ~70px.
+  function draw(ctx, x, y, angle, thrust, boost, turning, t, scale) {
     ctx.save();
-    ctx.translate(ship.x, ship.y);
-    ctx.rotate(ship.angle);
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    if (scale && scale !== 1) ctx.scale(scale, scale);
 
-    // Engine glow + flame when thrusting.
-    if (thrusting) {
-      const flick = 0.75 + 0.25 * Math.sin(t * 42) + Math.random() * 0.12;
-      const fl = ctx.createRadialGradient(-20, 0, 0, -20, 0, 26);
-      fl.addColorStop(0, `rgba(255, 190, 90, ${0.85 * flick})`);
-      fl.addColorStop(0.5, `rgba(255, 110, 40, ${0.4 * flick})`);
-      fl.addColorStop(1, 'rgba(255, 110, 40, 0)');
-      ctx.fillStyle = fl;
-      ctx.beginPath();
-      ctx.arc(-20, 0, 26, 0, Math.PI * 2);
-      ctx.fill();
-      // Twin flames.
-      for (const oy of [-6, 6]) {
-        const len = (20 + 12 * flick) * (1 + 0.15 * Math.sin(t * 55 + oy));
-        const fg = ctx.createLinearGradient(-18, oy, -18 - len, oy);
-        fg.addColorStop(0, 'rgba(255, 240, 180, 0.95)');
-        fg.addColorStop(0.45, 'rgba(255, 160, 60, 0.85)');
-        fg.addColorStop(1, 'rgba(255, 80, 20, 0)');
-        ctx.fillStyle = fg;
+    // Engine plumes (behind the ship, drawn first).
+    if (thrust > 0.05) {
+      ctx.globalCompositeOperation = 'lighter';
+      for (var e = 0; e < 2; e++) {
+        var ey = e === 0 ? -11 : 11;
+        var flick = 0.72 + 0.28 * Math.sin(t * 43 + e * 2.1) * Math.sin(t * 29 + e);
+        var len = (30 + 26 * flick) * (boost ? 1.5 : 1);
+        var g = ctx.createLinearGradient(-30, ey, -30 - len, ey);
+        g.addColorStop(0, 'rgba(255,255,255,0.95)');
+        g.addColorStop(0.35, 'rgba(120,220,255,0.75)');
+        g.addColorStop(1, 'rgba(60,140,255,0)');
+        ctx.fillStyle = g;
         ctx.beginPath();
-        ctx.moveTo(-18, oy - 3.5);
-        ctx.lineTo(-18 - len, oy);
-        ctx.lineTo(-18, oy + 3.5);
-        ctx.closePath();
-        ctx.fill();
+        ctx.moveTo(-30, ey - 5);
+        ctx.lineTo(-30 - len, ey);
+        ctx.lineTo(-30, ey + 5);
+        ctx.closePath(); ctx.fill();
       }
+      // Core glow.
+      var cg = ctx.createRadialGradient(-32, 0, 0, -32, 0, 26);
+      cg.addColorStop(0, 'rgba(160,230,255,0.5)');
+      cg.addColorStop(1, 'rgba(160,230,255,0)');
+      ctx.fillStyle = cg;
+      ctx.beginPath(); ctx.arc(-32, 0, 26, 0, Math.PI * 2); ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
     }
 
-    // Hull: sharp dart silhouette with a bold, iconic outline — wide swept
-    // wings, a notched tail, metal panels catching the same top-left sun.
-    ctx.shadowColor = 'rgba(140, 200, 255, 0.4)';
-    ctx.shadowBlur = 12;
-    const hull = ctx.createLinearGradient(0, -14, 0, 14);
+    // Hull: swept manta.
+    var hull = ctx.createLinearGradient(0, -26, 0, 26);
     hull.addColorStop(0, '#f4f8ff');
-    hull.addColorStop(0.45, '#c3cede');
-    hull.addColorStop(0.75, '#7c8ea8');
-    hull.addColorStop(1, '#46586f');
+    hull.addColorStop(0.45, '#9fb0c8');
+    hull.addColorStop(1, '#39465e');
     ctx.fillStyle = hull;
     ctx.beginPath();
-    ctx.moveTo(30, 0);      // nose
-    ctx.lineTo(-6, -8);     // upper wing root
-    ctx.lineTo(-26, -24);   // upper wing tip (wide, swept)
-    ctx.lineTo(-18, -8);
-    ctx.lineTo(-24, 0);     // tail notch
-    ctx.lineTo(-18, 8);
-    ctx.lineTo(-26, 24);    // lower wing tip
-    ctx.lineTo(-6, 8);
-    ctx.closePath();
-    ctx.fill();
-    ctx.shadowBlur = 0;
-    // Hull outline for a crisp read at small sizes.
-    ctx.strokeStyle = 'rgba(10, 16, 30, 0.55)';
+    ctx.moveTo(56, 0);            // nose
+    ctx.lineTo(18, -10);
+    ctx.lineTo(-18, -26);         // port wing tip
+    ctx.lineTo(-30, -14);
+    ctx.lineTo(-38, -8);
+    ctx.lineTo(-30, 0);
+    ctx.lineTo(-38, 8);
+    ctx.lineTo(-30, 14);
+    ctx.lineTo(-18, 26);          // starboard wing tip
+    ctx.lineTo(18, 10);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(20,30,50,0.6)';
     ctx.lineWidth = 1.2;
     ctx.stroke();
 
-    // Metal panel lines + rivets.
-    ctx.strokeStyle = 'rgba(30, 44, 66, 0.5)';
+    // Amber spine stripe.
+    ctx.strokeStyle = '#ffb36b';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.moveTo(50, 0); ctx.lineTo(-28, 0); ctx.stroke();
+
+    // Plating seams.
+    ctx.strokeStyle = 'rgba(30,42,66,0.55)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(14, -5); ctx.lineTo(-10, -6);
-    ctx.moveTo(14, 5); ctx.lineTo(-10, 6);
-    ctx.moveTo(-2, -8); ctx.lineTo(-2, 8);
+    ctx.moveTo(20, -9); ctx.lineTo(-16, -22);
+    ctx.moveTo(20, 9); ctx.lineTo(-16, 22);
+    ctx.moveTo(2, -8); ctx.lineTo(2, 8);
     ctx.stroke();
-    ctx.fillStyle = 'rgba(30, 44, 66, 0.55)';
-    for (const [rx, ry] of [[6, -4], [6, 4], [-8, -4], [-8, 4], [16, 0]]) {
-      ctx.beginPath();
-      ctx.arc(rx, ry, 0.9, 0, Math.PI * 2);
-      ctx.fill();
+
+    // Glowing cyan canopy.
+    ctx.save();
+    ctx.shadowColor = '#5fe8ff';
+    ctx.shadowBlur = 12;
+    var cg2 = ctx.createLinearGradient(14, 0, 34, 0);
+    cg2.addColorStop(0, '#0e5f7a');
+    cg2.addColorStop(0.5, '#7fe8ff');
+    cg2.addColorStop(1, '#0e5f7a');
+    ctx.fillStyle = cg2;
+    ctx.beginPath(); ctx.ellipse(24, 0, 11, 4.5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+
+    // RCS puffs while steering.
+    if (turning !== 0) {
+      ctx.globalCompositeOperation = 'lighter';
+      var py = turning < 0 ? -24 : 24;
+      var pa = 0.5 + 0.5 * Math.sin(t * 31);
+      ctx.fillStyle = 'rgba(220,240,255,' + (0.55 * pa).toFixed(3) + ')';
+      ctx.beginPath(); ctx.arc(-6, py, 4.5, 0, Math.PI * 2); ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
     }
-    // Sunlit sheen along the top edge.
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(28, -1);
-    ctx.lineTo(-6, -8);
-    ctx.lineTo(-24, -22);
-    ctx.stroke();
 
-    // Spine stripe + wing accents (steel blue, not neon).
-    ctx.strokeStyle = 'rgba(94, 164, 210, 0.95)';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(24, 0);
-    ctx.lineTo(-18, 0);
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(94, 164, 210, 0.9)';
-    ctx.beginPath();
-    ctx.moveTo(-12, -12); ctx.lineTo(-22, -21); ctx.lineTo(-18, -9);
-    ctx.closePath();
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(-12, 12); ctx.lineTo(-22, 21); ctx.lineTo(-18, 9);
-    ctx.closePath();
-    ctx.fill();
-
-    // Cockpit glass: cyan glow.
-    const cg = ctx.createRadialGradient(10, -2, 0, 10, -2, 9);
-    cg.addColorStop(0, 'rgba(190, 245, 255, 0.95)');
-    cg.addColorStop(0.6, 'rgba(103, 232, 249, 0.75)');
-    cg.addColorStop(1, 'rgba(103, 232, 249, 0)');
-    ctx.fillStyle = cg;
-    ctx.beginPath();
-    ctx.ellipse(9, -2, 8, 4.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Engine pods.
-    ctx.fillStyle = '#3a4a66';
-    ctx.fillRect(-22, -9, 7, 5);
-    ctx.fillRect(-22, 4, 7, 5);
-    ctx.fillStyle = thrusting ? '#ffd166' : '#7a8aa8';
-    ctx.beginPath();
-    ctx.arc(-22, -6.5, 2.4, 0, Math.PI * 2);
-    ctx.arc(-22, 6.5, 2.4, 0, Math.PI * 2);
-    ctx.fill();
+    // Port / starboard strobes (alternate blink).
+    var blink = (Math.sin(t * 2.4) > 0);
+    ctx.fillStyle = blink ? '#ff5f5f' : 'rgba(255,95,95,0.25)';
+    ctx.beginPath(); ctx.arc(-20, -26, 2.2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = !blink ? '#5fff8a' : 'rgba(95,255,138,0.25)';
+    ctx.beginPath(); ctx.arc(-20, 26, 2.2, 0, Math.PI * 2); ctx.fill();
 
     ctx.restore();
   }
-}
+
+  // Fading ion trail from past positions (screen space points).
+  function drawTrail(ctx, pts) {
+    if (pts.length < 2) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (var i = 1; i < pts.length; i++) {
+      var a = (i / pts.length) * 0.4;
+      ctx.strokeStyle = 'rgba(110,200,255,' + a.toFixed(3) + ')';
+      ctx.lineWidth = 1 + (i / pts.length) * 2.2;
+      ctx.beginPath();
+      ctx.moveTo(pts[i - 1].x, pts[i - 1].y);
+      ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  window.SD = window.SD || {};
+  SD.ship = { draw: draw, drawTrail: drawTrail };
+})();
