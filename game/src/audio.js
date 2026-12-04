@@ -1,97 +1,56 @@
-// STARLIGHT DRIFT — synthesized sound, no audio files.
-// Everything is a WebAudio oscillator, created only after the player's first
-// gesture (browsers block audio before that). M toggles mute.
+// Tiny synthesized sound effects (WebAudio, no audio files). The context is
+// created lazily on the first user gesture; muted by default until then.
 export class SoundBank {
   constructor() {
     this.ctx = null;
     this.muted = false;
-    this.thrustNodes = null;
   }
 
   ensure() {
-    if (this.ctx) {
-      if (this.ctx.state === 'suspended') this.ctx.resume();
-      return;
+    if (!this.ctx) {
+      try {
+        this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      } catch {
+        this.ctx = null;
+      }
     }
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
-    this.ctx = new AC();
+    if (this.ctx && this.ctx.state === 'suspended') void this.ctx.resume();
   }
 
-  setMuted(muted) {
-    this.muted = muted;
-    if (muted) this.stopThrustHum();
+  toggleMute() {
+    this.muted = !this.muted;
+    return this.muted;
   }
 
-  tone(freq, seconds, type, gain, when = 0) {
-    if (!this.ctx || this.muted) return;
-    const t0 = this.ctx.currentTime + when;
+  blip(freq, dur = 0.08, type = 'sine', vol = 0.12) {
+    if (this.muted || !this.ctx) return;
+    const t0 = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
+    const gain = this.ctx.createGain();
     osc.type = type;
     osc.frequency.setValueAtTime(freq, t0);
-    g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(gain, t0 + 0.015);
-    g.gain.exponentialRampToValueAtTime(0.0001, t0 + seconds);
-    osc.connect(g);
-    g.connect(this.ctx.destination);
+    gain.gain.setValueAtTime(vol, t0);
+    gain.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
     osc.start(t0);
-    osc.stop(t0 + seconds + 0.05);
+    osc.stop(t0 + dur);
   }
 
-  blip() {
-    this.tone(880, 0.09, 'sine', 0.12);
-  }
-
-  scanTick() {
-    this.tone(1320, 0.05, 'square', 0.05);
-  }
-
-  // A little rising arpeggio when a world is charted.
-  discovery() {
-    this.tone(523.25, 0.16, 'sine', 0.16);
-    this.tone(659.25, 0.16, 'sine', 0.16, 0.09);
-    this.tone(783.99, 0.28, 'sine', 0.18, 0.18);
+  chime() {
+    this.blip(523, 0.14, 'sine', 0.14);
+    setTimeout(() => this.blip(784, 0.2, 'sine', 0.14), 90);
+    setTimeout(() => this.blip(1047, 0.26, 'sine', 0.1), 190);
   }
 
   thud() {
-    this.tone(90, 0.22, 'sawtooth', 0.22);
-    this.tone(55, 0.3, 'sine', 0.2, 0.02);
+    this.blip(90, 0.22, 'sawtooth', 0.16);
+    this.blip(55, 0.3, 'triangle', 0.18);
   }
 
-  dock() {
-    this.tone(392, 0.12, 'sine', 0.12);
-    this.tone(587.33, 0.2, 'sine', 0.12, 0.1);
-  }
-
-  win() {
-    const notes = [523.25, 659.25, 783.99, 1046.5];
-    notes.forEach((f, i) => this.tone(f, 0.34, 'triangle', 0.18, i * 0.13));
-  }
-
-  startThrustHum() {
-    if (!this.ctx || this.muted || this.thrustNodes) return;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(58, this.ctx.currentTime);
-    g.gain.setValueAtTime(0.0001, this.ctx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.045, this.ctx.currentTime + 0.12);
-    osc.connect(g);
-    g.connect(this.ctx.destination);
-    osc.start();
-    this.thrustNodes = { osc, g };
-  }
-
-  stopThrustHum() {
-    if (!this.thrustNodes) return;
-    const { osc, g } = this.thrustNodes;
-    this.thrustNodes = null;
-    try {
-      g.gain.exponentialRampToValueAtTime(0.0001, this.ctx.currentTime + 0.08);
-      osc.stop(this.ctx.currentTime + 0.12);
-    } catch {
-      // Oscillator already stopped; nothing to do.
-    }
+  fanfare() {
+    [523, 659, 784, 1047].forEach((f, i) => {
+      setTimeout(() => this.blip(f, 0.24, 'triangle', 0.13), i * 120);
+    });
   }
 }
