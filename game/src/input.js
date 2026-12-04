@@ -1,99 +1,43 @@
-// STARLIGHT DRIFT — keyboard and mouse input.
-// WASD / arrows thrust, Space brakes, E scans, M mutes, P pauses, R restarts,
-// Enter starts. Clicking a planet sets it as the nav target; clicking empty
-// space drops a waypoint marker. All state lives here; the game reads it.
-export function createInput(canvas) {
-  const input = {
+// Keyboard + mouse input. Keys are tracked by code so layouts don't matter;
+// clicks on a world set the course, clicks elsewhere do nothing.
+export function makeInput() {
+  return {
     up: false, down: false, left: false, right: false,
-    brake: false,
     scanPressed: false,
-    confirmPressed: false,
-    pausePressed: false,
-    restartPressed: false,
-    mutePressed: false,
-    mouseX: 0, mouseY: 0,
-    clickX: null, clickY: null,
-    clicked: false,
+    onKey: null,      // (code) => void — set by main.js for Enter/R/P/M
+    onClick: null,    // (worldX, worldY) => void — set by main.js
   };
+}
 
-  const KEYMAP = {
-    KeyW: 'up', ArrowUp: 'up',
-    KeyS: 'down', ArrowDown: 'down',
-    KeyA: 'left', ArrowLeft: 'left',
-    KeyD: 'right', ArrowRight: 'right',
-    Space: 'brake',
-  };
+const KEYMAP = {
+  KeyW: 'up', ArrowUp: 'up',
+  KeyS: 'down', ArrowDown: 'down',
+  KeyA: 'left', ArrowLeft: 'left',
+  KeyD: 'right', ArrowRight: 'right',
+};
 
-  window.addEventListener('keydown', (event) => {
-    if (event.repeat) return;
-    const mapped = KEYMAP[event.code];
+export function attachInput(input, canvas) {
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'KeyE' && !e.repeat) input.scanPressed = true;
+    const mapped = KEYMAP[e.code];
     if (mapped) {
       input[mapped] = true;
-      event.preventDefault();
-    } else if (event.code === 'KeyE') {
-      input.scanPressed = true;
-    } else if (event.code === 'Enter') {
-      input.confirmPressed = true;
-    } else if (event.code === 'KeyP') {
-      input.pausePressed = true;
-    } else if (event.code === 'KeyR') {
-      input.restartPressed = true;
-    } else if (event.code === 'KeyM') {
-      input.mutePressed = true;
+      e.preventDefault();
     }
+    if (['Enter', 'KeyR', 'KeyP', 'KeyM'].includes(e.code) && !e.repeat && input.onKey) {
+      input.onKey(e.code);
+    }
+    if (e.code === 'Space') e.preventDefault();
   });
-
-  window.addEventListener('keyup', (event) => {
-    const mapped = KEYMAP[event.code];
+  window.addEventListener('keyup', (e) => {
+    const mapped = KEYMAP[e.code];
     if (mapped) input[mapped] = false;
   });
-
   window.addEventListener('blur', () => {
-    input.up = false;
-    input.down = false;
-    input.left = false;
-    input.right = false;
-    input.brake = false;
+    input.up = input.down = input.left = input.right = false;
   });
-
-  canvas.addEventListener('pointermove', (event) => {
-    const rect = canvas.getBoundingClientRect();
-    input.mouseX = ((event.clientX - rect.left) / rect.width) * canvas.width;
-    input.mouseY = ((event.clientY - rect.top) / rect.height) * canvas.height;
+  canvas.addEventListener('mousedown', (e) => {
+    if (input.onClick) input.onClick(e);
   });
-
-  canvas.addEventListener('pointerdown', (event) => {
-    const rect = canvas.getBoundingClientRect();
-    input.clickX = ((event.clientX - rect.left) / rect.width) * canvas.width;
-    input.clickY = ((event.clientY - rect.top) / rect.height) * canvas.height;
-    input.clicked = true;
-  });
-
-  return input;
-}
-
-// Edge-triggered keys are consumed once per frame by the game loop.
-export function consumeEdge(input) {
-  const edges = {
-    scan: input.scanPressed,
-    confirm: input.confirmPressed,
-    pause: input.pausePressed,
-    restart: input.restartPressed,
-    mute: input.mutePressed,
-  };
-  input.scanPressed = false;
-  input.confirmPressed = false;
-  input.pausePressed = false;
-  input.restartPressed = false;
-  input.mutePressed = false;
-  return edges;
-}
-
-export function consumeClick(input) {
-  if (!input.clicked) return null;
-  input.clicked = false;
-  const click = { x: input.clickX, y: input.clickY };
-  input.clickX = null;
-  input.clickY = null;
-  return click;
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 }
