@@ -1,251 +1,192 @@
-// The HUD: FTL-clean panels — resource pills, fuel and hull bars, the
-// discovery log, the mission checklist and the sector map. Typography is
-// small caps monospace with generous spacing; accents stay cyan and amber.
-import { TARGETS } from '../config.js';
-import { canDock, nearestPlanetInRange } from '../game/state.js';
-import { SCAN } from '../config.js';
+/* STARLIGHT DRIFT v3 — cockpit HUD (DOM over canvas, so text stays
+   crisp in screenshots). Chamfered glass panels, cyan hairlines,
+   small-caps labels, monospace numerals, segmented fuel/hull gauges,
+   rotating radar sweep, color-coded discovery log. Panels live in
+   fixed HUD-safe zones: nothing overlaps at 1280x720 or 1280x480. */
+(function () {
+  'use strict';
+  var R = SD.rng, CFG = SD.config;
 
-function roundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
-}
+  var els = {};
+  var radar = null, rctx = null;
+  var lastVals = {};
 
-function panel(ctx, x, y, w, h, title) {
-  ctx.fillStyle = 'rgba(7, 12, 30, 0.72)';
-  roundRect(ctx, x, y, w, h, 6);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(103, 232, 249, 0.38)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  if (title) {
-    ctx.fillStyle = '#67e8f9';
-    ctx.font = '700 11px ui-monospace, Menlo, Consolas, monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText(title, x + 10, y + 16);
-    ctx.strokeStyle = 'rgba(103, 232, 249, 0.25)';
-    ctx.beginPath();
-    ctx.moveTo(x + 10, y + 22);
-    ctx.lineTo(x + w - 10, y + 22);
-    ctx.stroke();
-  }
-}
+  function el(id) { return document.getElementById(id); }
 
-function fmtTime(s) {
-  const m = Math.floor(s / 60);
-  const ss = Math.floor(s % 60);
-  return `T+${String(m).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
-}
-
-function bar(ctx, x, y, w, h, frac, color, label, pct) {
-  ctx.fillStyle = 'rgba(10, 16, 34, 0.85)';
-  roundRect(ctx, x, y, w, h, 3);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(148, 180, 220, 0.35)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  const fw = Math.max(0, Math.min(1, frac)) * (w - 2);
-  if (fw > 0) {
-    const g = ctx.createLinearGradient(x, y, x + w, y);
-    g.addColorStop(0, color);
-    g.addColorStop(1, color);
-    ctx.fillStyle = g;
-    roundRect(ctx, x + 1, y + 1, fw, h - 2, 2);
-    ctx.fill();
-  }
-  ctx.fillStyle = '#0b1020';
-  ctx.font = '700 9px ui-monospace, Menlo, Consolas, monospace';
-  ctx.textAlign = 'left';
-  ctx.fillText(label, x + 5, y + h - 3.5);
-  ctx.fillStyle = '#dbeafe';
-  ctx.textAlign = 'right';
-  ctx.fillText(pct, x + w - 5, y + h - 3.5);
-}
-
-export function drawHud(ctx, state, vw, vh) {
-  const { resources, fuel, hull, score } = state;
-  const charted = state.world.planets.filter((p) => p.charted).length;
-
-  // Top-left: title + mission clock.
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#67e8f9';
-  ctx.font = '700 17px ui-monospace, Menlo, Consolas, monospace';
-  ctx.fillText('STARLIGHT DRIFT', 14, 24);
-  ctx.fillStyle = '#8ea3c2';
-  ctx.font = '11px ui-monospace, Menlo, Consolas, monospace';
-  ctx.fillText(fmtTime(state.elapsed), 14, 42);
-
-  // Top-center: resource pills.
-  const pills = [
-    { label: 'He-3', value: `${resources.he3}/${TARGETS.he3}`, color: '#67e8f9' },
-    { label: 'TITANIUM', value: `${resources.ti}/${TARGETS.ti}`, color: '#fbbf24' },
-    { label: 'CREDITS', value: `${resources.credits}`, color: '#f5c542' },
-  ];
-  let px = vw / 2 - 165;
-  for (const p of pills) {
-    const w = p.label === 'TITANIUM' ? 128 : 104;
-    ctx.fillStyle = 'rgba(7, 12, 30, 0.72)';
-    roundRect(ctx, px, 8, w, 26, 4);
-    ctx.fill();
-    ctx.strokeStyle = p.color;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.font = '700 12px ui-monospace, Menlo, Consolas, monospace';
-    ctx.textAlign = 'left';
-    ctx.fillStyle = p.color;
-    ctx.fillText(p.label, px + 8, 25);
-    ctx.fillStyle = '#dbeafe';
-    ctx.textAlign = 'right';
-    ctx.fillText(p.value, px + w - 8, 25);
-    px += w + 8;
-  }
-
-  // Top-right: score + worlds.
-  ctx.textAlign = 'right';
-  ctx.fillStyle = '#fbbf24';
-  ctx.font = '700 15px ui-monospace, Menlo, Consolas, monospace';
-  ctx.fillText(`SCORE ${score}`, vw - 14, 24);
-  ctx.fillStyle = '#8ea3c2';
-  ctx.font = '11px ui-monospace, Menlo, Consolas, monospace';
-  ctx.fillText(`WORLDS ${charted}/6`, vw - 14, 42);
-
-  // Fuel + hull bars, top center-right.
-  const bx = vw / 2 + 190;
-  const lowFuel = fuel.value < 25;
-  const lowHull = hull < 25;
-  bar(ctx, bx, 8, 120, 13, fuel.value / 100, lowFuel ? '#fb7185' : '#38bdf8', 'FUEL', `${Math.round(fuel.value)}%`);
-  bar(ctx, bx, 25, 120, 13, hull / 100, lowHull ? '#fb7185' : '#4ade80', 'HULL', `${Math.round(hull)}%`);
-  if (lowFuel && Math.sin(state.t * 6) > 0) {
-    ctx.fillStyle = '#fb7185';
-    ctx.font = '700 10px ui-monospace, Menlo, Consolas, monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText('LOW FUEL — SCAN A WORLD', bx, 52);
-  }
-
-  // Right column: discovery log.
-  const rx = vw - 268;
-  panel(ctx, rx, 56, 254, 168, 'DISCOVERY LOG');
-  ctx.font = '11px ui-monospace, Menlo, Consolas, monospace';
-  let ly = 82;
-  if (state.log.length === 0) {
-    ctx.fillStyle = '#8ea3c2';
-    ctx.fillText('No discoveries yet.', rx + 10, ly);
-    ctx.fillText('Fly to a world and press E.', rx + 10, ly + 16);
-  } else {
-    for (const entry of state.log.slice(0, 6)) {
-      ctx.fillStyle = entry.kind === 'gain' ? '#f5c542' : entry.kind === 'warn' ? '#fb7185' : '#dbeafe';
-      ctx.fillText(entry.text.slice(0, 34), rx + 10, ly);
-      ly += 17;
+  function segBar(id, pct) {
+    var bar = el(id);
+    if (!bar) return;
+    var cells = bar.children;
+    var filled = Math.round(R.clamp(pct, 0, 100) / 10);
+    for (var i = 0; i < cells.length; i++) {
+      cells[i].className = 'cell' + (i < filled ? ' on' : '');
+      if (pct < 20 && i < filled) cells[i].className += ' low';
     }
   }
 
-  // Right column: mission checklist.
-  panel(ctx, rx, 232, 254, 224, 'MISSION — CHART THE SECTOR');
-  ctx.font = '11px ui-monospace, Menlo, Consolas, monospace';
-  let my = 258;
-  for (const p of state.world.planets) {
-    ctx.fillStyle = p.charted ? '#4ade80' : '#8ea3c2';
-    ctx.fillText(p.charted ? '✓' : '○', rx + 10, my);
-    ctx.fillStyle = p.charted ? '#4ade80' : '#dbeafe';
-    ctx.fillText(p.name, rx + 26, my);
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#8ea3c2';
-    ctx.fillText(p.charted ? 'charted' : `+${p.he3} He-3  +${p.ti} Ti`, rx + 244, my);
-    ctx.textAlign = 'left';
-    my += 19;
-  }
-  ctx.strokeStyle = 'rgba(103, 232, 249, 0.25)';
-  ctx.beginPath();
-  ctx.moveTo(rx + 10, my + 2);
-  ctx.lineTo(rx + 244, my + 2);
-  ctx.stroke();
-  ctx.fillStyle = '#dbeafe';
-  ctx.fillText(`He-3 stockpile ${resources.he3}/${TARGETS.he3}`, rx + 10, my + 20);
-  ctx.fillText(`Titanium stockpile ${resources.ti}/${TARGETS.ti}`, rx + 10, my + 37);
-  if (state.mode === 'complete') {
-    ctx.fillStyle = '#4ade80';
-    ctx.font = '700 11px ui-monospace, Menlo, Consolas, monospace';
-    ctx.fillText('MISSION COMPLETE — charts home.', rx + 10, my + 55);
-  } else if (canDock(state)) {
-    ctx.fillStyle = '#4ade80';
-    ctx.font = '700 11px ui-monospace, Menlo, Consolas, monospace';
-    ctx.fillText('→ RETURN TO HAVEN RING TO WIN', rx + 10, my + 55);
-  } else {
-    ctx.fillStyle = '#8ea3c2';
-    ctx.fillText('Then dock at Haven Ring.', rx + 10, my + 55);
+  function pulse(id, val) {
+    if (lastVals[id] === val) return;
+    lastVals[id] = val;
+    var n = el(id);
+    if (!n) return;
+    n.textContent = val;
+    n.classList.remove('pulse');
+    void n.offsetWidth;
+    n.classList.add('pulse');
   }
 
-  // Bottom-left: sector map.
-  const mx = 14, myy = vh - 118, mw = 158, mh = 104;
-  panel(ctx, mx, myy, mw, mh, 'SECTOR MAP');
-  const sx0 = mx + 8, sy0 = myy + 30, sw = mw - 16, sh = mh - 38;
-  const { width: WW, height: WH } = { width: 3600, height: 2600 };
-  ctx.fillStyle = 'rgba(103, 232, 249, 0.08)';
-  ctx.fillRect(sx0, sy0, sw, sh);
-  for (const p of state.world.planets) {
-    const dx = sx0 + (p.x / WW) * sw;
-    const dy = sy0 + (p.y / WH) * sh;
-    ctx.fillStyle = p.charted ? '#4ade80' : p.base;
-    ctx.beginPath();
-    ctx.arc(dx, dy, p.id === 'korvath' ? 5 : 3.5, 0, Math.PI * 2);
-    ctx.fill();
+  function build() {
+    els.title = el('hudTitle');
+    radar = el('radarCanvas');
+    if (radar) rctx = radar.getContext('2d');
+    radar.addEventListener('click', function () { SD.chart.show(); });
+    // Segmented bars: 10 cells each.
+    [['fuelBar'], ['hullBar']].forEach(function (pair) {
+      var bar = el(pair[0]);
+      for (var i = 0; i < 10; i++) {
+        var c = document.createElement('i');
+        c.className = 'cell';
+        bar.appendChild(c);
+      }
+    });
   }
-  const stx = sx0 + (state.world.station.x / WW) * sw;
-  const sty = sy0 + (state.world.station.y / WH) * sh;
-  ctx.strokeStyle = '#67e8f9';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.arc(stx, sty, 4.5, 0, Math.PI * 2);
-  ctx.stroke();
-  if (state.course) {
-    const target = state.world.planets.find((p) => p.id === state.course);
-    if (target) {
-      ctx.strokeStyle = 'rgba(251, 191, 36, 0.8)';
-      ctx.setLineDash([3, 3]);
-      ctx.beginPath();
-      ctx.moveTo(sx0 + (state.ship.x / WW) * sw, sy0 + (state.ship.y / WH) * sh);
-      ctx.lineTo(sx0 + (target.x / WW) * sw, sy0 + (target.y / WH) * sh);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-  }
-  ctx.fillStyle = '#ffffff';
-  const px2 = sx0 + (state.ship.x / WW) * sw;
-  const py2 = sy0 + (state.ship.y / WH) * sh;
-  ctx.beginPath();
-  ctx.arc(px2, py2, 2.6, 0, Math.PI * 2);
-  ctx.fill();
 
-  // Bottom-center: contextual hint.
-  ctx.textAlign = 'center';
-  ctx.font = '12px ui-monospace, Menlo, Consolas, monospace';
-  let hint = '';
-  if (state.mode === 'playing') {
-    const near = nearestPlanetInRange(state);
-    if (state.scan.planet) {
-      hint = `SCANNING ${state.scan.planet.name} ${Math.round(state.scan.progress * 100)}% — hold position`;
-    } else if (canDock(state)) {
-      hint = 'All worlds charted — fly to HAVEN RING and dock to win.';
-    } else if (near) {
-      hint = `In range of ${near.name} — press E to scan.`;
-    } else if (state.course) {
-      const target = state.world.planets.find((p) => p.id === state.course);
-      const km = Math.round(Math.hypot(state.ship.x - target.x, state.ship.y - target.y) / 10);
-      hint = `Course set: ${target.name} — ${km} km. Thrust to fly there.`;
-    } else {
-      hint = 'WASD / arrows — thrust    SPACE — brake    E — scan    Click a world — set course';
+  function fmtTime(sec) {
+    var m = Math.floor(sec / 60), s = Math.floor(sec % 60);
+    return 'T+' + (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+  }
+
+  function update(state) {
+    pulse('hudTimer', fmtTime(state.t));
+    pulse('he3Val', state.he3 + '/' + CFG.QUOTA.he3);
+    pulse('tiVal', state.ti + '/' + CFG.QUOTA.ti);
+    pulse('crVal', '' + state.credits);
+    pulse('scoreVal', '' + state.score);
+    pulse('worldsVal', state.chartedCount + '/6');
+    pulse('fuelVal', Math.round(state.fuel) + '%');
+    pulse('hullVal', Math.round(state.hull) + '%');
+    segBar('fuelBar', state.fuel);
+    segBar('hullBar', state.hull);
+    // Mission checklist.
+    var list = el('missionList');
+    if (list && list._key !== state.chartedCount + '|' + state.navTarget) {
+      list._key = state.chartedCount + '|' + state.navTarget;
+      var html = '';
+      for (var i = 0; i < CFG.PLANETS.length; i++) {
+        var d = CFG.PLANETS[i];
+        var done = !!state.charted[d.id];
+        var nav = state.navTarget === d.id;
+        html += '<div class="mrow' + (done ? ' done' : '') + (nav ? ' nav' : '') + '">' +
+          '<span class="tick">' + (done ? '✓' : '○') + '</span>' +
+          '<span class="mname">' + d.name + '</span>' +
+          '<span class="mreward">' + (done ? 'charted' : '+' + d.he3 + ' He-3 · +' + d.ti + ' Ti') + '</span></div>';
+      }
+      html += '<div class="mrow haven' + (state.chartedCount >= 6 ? ' open' : '') + '">' +
+        '<span class="tick">' + (state.chartedCount >= 6 ? '◆' : '◇') + '</span>' +
+        '<span class="mname">HAVEN RING</span>' +
+        '<span class="mreward">' + (state.chartedCount >= 6 ? 'dock to win' : 'locked') + '</span></div>';
+      list.innerHTML = html;
     }
+    // Stockpile footer.
+    var foot = el('missionFoot');
+    if (foot) {
+      foot.innerHTML = 'He-3 stockpile ' + state.he3 + '/' + CFG.QUOTA.he3 +
+        '<br>Titanium stockpile ' + state.ti + '/' + CFG.QUOTA.ti +
+        '<br><span class="dim">' + (state.chartedCount >= 6
+          ? 'Then dock at Haven Ring.'
+          : 'Chart all 6 worlds to unlock Haven.') + '</span>';
+    }
+    drawRadar(state);
   }
-  if (hint) {
-    const hw = ctx.measureText(hint).width + 24;
-    ctx.fillStyle = 'rgba(7, 12, 30, 0.66)';
-    roundRect(ctx, vw / 2 - hw / 2, vh - 30, hw, 20, 4);
-    ctx.fill();
-    ctx.fillStyle = '#dbeafe';
-    ctx.fillText(hint, vw / 2, vh - 16);
+
+  function drawRadar(state) {
+    if (!rctx) return;
+    var W = radar.width, H = radar.height;
+    var cx = W / 2, cy = H / 2;
+    rctx.clearRect(0, 0, W, H);
+    rctx.fillStyle = 'rgba(6,12,28,0.72)';
+    rctx.fillRect(0, 0, W, H);
+    // Range rings, scaled to the canvas so they never clip.
+    var R0 = Math.min(W, H) / 2 - 6;
+    rctx.strokeStyle = 'rgba(127,232,255,0.18)';
+    rctx.lineWidth = 1;
+    rctx.beginPath(); rctx.arc(cx, cy, R0 * 0.37, 0, Math.PI * 2); rctx.stroke();
+    rctx.beginPath(); rctx.arc(cx, cy, R0 * 0.69, 0, Math.PI * 2); rctx.stroke();
+    rctx.beginPath(); rctx.arc(cx, cy, R0 * 0.98, 0, Math.PI * 2); rctx.stroke();
+    // Sweep.
+    var sa = state.t * 1.4;
+    rctx.save();
+    rctx.translate(cx, cy);
+    rctx.rotate(sa);
+    var grad = rctx.createLinearGradient(0, 0, R0, 0);
+    grad.addColorStop(0, 'rgba(127,232,255,0.5)');
+    grad.addColorStop(1, 'rgba(127,232,255,0)');
+    rctx.fillStyle = grad;
+    rctx.beginPath(); rctx.moveTo(0, 0); rctx.arc(0, 0, R0, -0.5, 0.12); rctx.closePath(); rctx.fill();
+    rctx.restore();
+    // Blips: planets hollow until charted, Haven diamond, ship center.
+    var span = 2600; // world units across the radar
+    function toRadar(wx, wy) {
+      return {
+        x: cx + (wx - state.ship.x) / span * (W - 16),
+        y: cy + (wy - state.ship.y) / span * (H - 16)
+      };
+    }
+    for (var i = 0; i < CFG.PLANETS.length; i++) {
+      var d = CFG.PLANETS[i];
+      var p = toRadar(d.x, d.y);
+      if (p.x < 3 || p.x > W - 3 || p.y < 3 || p.y > H - 3) continue;
+      rctx.fillStyle = state.charted[d.id] ? d.accent : 'rgba(159,194,255,0.9)';
+      rctx.beginPath(); rctx.arc(p.x, p.y, state.charted[d.id] ? 3 : 2.4, 0, Math.PI * 2);
+      if (state.charted[d.id]) rctx.fill(); else rctx.stroke();
+      rctx.strokeStyle = rctx.fillStyle;
+    }
+    var hp = toRadar(CFG.HAVEN.x, CFG.HAVEN.y);
+    rctx.strokeStyle = '#ffd9a0';
+    rctx.beginPath();
+    rctx.moveTo(hp.x, hp.y - 4); rctx.lineTo(hp.x + 4, hp.y);
+    rctx.lineTo(hp.x, hp.y + 4); rctx.lineTo(hp.x - 4, hp.y);
+    rctx.closePath(); rctx.stroke();
+    // Ship at center.
+    rctx.fillStyle = '#7fe8ff';
+    rctx.beginPath(); rctx.arc(cx, cy, 3, 0, Math.PI * 2); rctx.fill();
+    rctx.strokeStyle = 'rgba(127,232,255,0.6)';
+    rctx.beginPath(); rctx.arc(cx, cy, 6, 0, Math.PI * 2); rctx.stroke();
   }
-}
+
+  // Discovery log: newest on top, color-coded, capped at 6 lines.
+  function log(state, text, kind) {
+    var box = el('logList');
+    if (!box) return;
+    state.log.unshift({ t: state.t, text: text, kind: kind || 'sys' });
+    if (state.log.length > 6) state.log.length = 6;
+    var html = '';
+    for (var i = 0; i < state.log.length; i++) {
+      var e = state.log[i];
+      html += '<div class="logline ' + e.kind + '">' + e.text + '</div>';
+    }
+    box.innerHTML = html;
+  }
+
+  var toastTimer = null;
+  function toast(text, kind) {
+    var t = el('toast');
+    if (!t) return;
+    t.textContent = text;
+    t.className = 'toast show ' + (kind || 'info');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.className = 'toast'; }, 2600);
+  }
+
+  // Scan pill: clamped into the HUD-safe zone, never at the viewport edge.
+  function scanPill(text) {
+    var p = el('scanPill');
+    if (!p) return;
+    if (!text) { p.classList.remove('show'); return; }
+    p.textContent = text;
+    p.classList.add('show');
+  }
+
+  window.SD = window.SD || {};
+  SD.hud = { build: build, update: update, log: log, toast: toast, scanPill: scanPill, fmtTime: fmtTime };
+})();
