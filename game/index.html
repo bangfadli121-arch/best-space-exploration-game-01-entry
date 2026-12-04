@@ -1,27 +1,204 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>STARLIGHT DRIFT — Kestrel Sector Survey</title>
-    <style>
-      html, body {
-        margin: 0;
-        padding: 0;
-        height: 100%;
-        overflow: hidden;
-        background: #030511;
-      }
-      #game {
-        display: block;
-        width: 100vw;
-        height: 100vh;
-        cursor: crosshair;
-      }
-    </style>
-  </head>
-  <body>
-    <canvas id="game"></canvas>
-    <script type="module" src="./src/main.js"></script>
-  </body>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>STARLIGHT DRIFT — Chart the Kestrel Sector</title>
+<style>
+  :root {
+    --cyan: #7fe8ff;
+    --cyan-dim: rgba(127, 232, 255, 0.55);
+    --amber: #ffb36b;
+    --green: #5fff8a;
+    --red: #ff6b6b;
+    --magenta: #ff7fe0;
+    --glass: rgba(8, 16, 34, 0.66);
+    --hair: rgba(113, 228, 255, 0.24);
+    --txt: #cfe6ff;
+    --dim: rgba(159, 194, 255, 0.65);
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #060b1c; }
+  body { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: var(--txt); }
+  #game { position: fixed; inset: 0; display: block; }
+
+  .panel {
+    background: var(--glass);
+    border: 1px solid var(--hair);
+    backdrop-filter: blur(7px);
+    -webkit-backdrop-filter: blur(7px);
+    clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 6px 24px rgba(0, 0, 0, 0.35);
+  }
+  .lbl { font-size: 9px; font-weight: 600; letter-spacing: 0.16em; color: var(--cyan); text-transform: uppercase; }
+  .num { font-size: 12px; font-weight: 700; color: #fff; text-shadow: 0 0 8px rgba(127, 232, 255, 0.6); }
+  .num.pulse { animation: pulse 0.35s ease-out; }
+  @keyframes pulse { 0% { transform: scale(1.25); color: var(--amber); } 100% { transform: scale(1); } }
+
+  /* Top-left: title + timer */
+  #topLeft { position: fixed; left: 12px; top: 10px; padding: 6px 11px 5px; z-index: 5; }
+  #topLeft h1 { font-size: 14px; letter-spacing: 0.14em; color: var(--cyan); text-shadow: 0 0 12px rgba(127, 232, 255, 0.7); }
+  #topLeft .sub { font-size: 10px; color: var(--dim); letter-spacing: 0.08em; margin-top: 1px; }
+
+  /* Top-center: cargo pills */
+  #cargoBar { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; z-index: 5; }
+  .pill { background: var(--glass); border: 1px solid var(--hair); padding: 5px 9px; clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px); }
+  .pill .lbl { display: block; font-size: 8px; }
+  .pill .num { font-size: 12px; }
+  .pill.amber .num { color: var(--amber); text-shadow: 0 0 8px rgba(255, 179, 107, 0.6); }
+
+  /* Top-right: gauges + score */
+  #topRight { position: fixed; right: 12px; top: 10px; z-index: 5; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+  .gaugeRow { display: flex; align-items: center; gap: 6px; background: var(--glass); border: 1px solid var(--hair); padding: 3px 8px; clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px); }
+  .gaugeRow .lbl { width: 30px; }
+  .gaugeRow .num { width: 32px; text-align: right; font-size: 11px; }
+  .segbar { display: flex; gap: 1px; }
+  .segbar .cell { width: 7px; height: 10px; background: rgba(127, 232, 255, 0.14); }
+  .segbar .cell.on { background: var(--amber); box-shadow: 0 0 6px rgba(255, 179, 107, 0.7); }
+  #hullBar .cell.on { background: var(--green); box-shadow: 0 0 6px rgba(95, 255, 138, 0.7); }
+  .segbar .cell.on.low { background: var(--red); box-shadow: 0 0 6px rgba(255, 107, 107, 0.8); animation: blink 0.7s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: 0.35; } }
+  .scoreRow { display: flex; gap: 10px; background: var(--glass); border: 1px solid var(--hair); padding: 3px 9px; clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px); }
+  .scoreRow .num { color: var(--amber); }
+
+  /* Right column: log + mission — narrow instrument stack (~208px) */
+  #logPanel { position: fixed; right: 12px; top: 96px; width: 208px; padding: 7px 8px; z-index: 5; }
+  #logPanel .lbl { display: block; margin-bottom: 3px; border-bottom: 1px solid var(--hair); padding-bottom: 3px; }
+  #logList { min-height: 64px; }
+  .logline { font-size: 9px; line-height: 1.35; color: var(--txt); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .logline.sys { color: var(--cyan); }
+  .logline.ok { color: var(--green); }
+  .logline.gain { color: var(--amber); }
+  .logline.warn { color: var(--red); }
+
+  #missionPanel { position: fixed; right: 12px; top: 222px; width: 208px; padding: 6px 8px; z-index: 5; }
+  #missionPanel .lbl { display: block; margin-bottom: 3px; border-bottom: 1px solid var(--hair); padding-bottom: 2px; }
+  .mrow { display: flex; align-items: center; gap: 5px; font-size: 10px; line-height: 1.4; }
+  .mrow .tick { color: var(--dim); width: 11px; }
+  .mrow.done .tick { color: var(--green); }
+  .mrow.done .mname { color: var(--green); }
+  .mrow.nav .mname { color: var(--amber); }
+  .mrow .mname { letter-spacing: 0.06em; }
+  .mrow .mreward { margin-left: auto; color: var(--dim); font-size: 9px; white-space: nowrap; }
+  .mrow.haven.open .tick, .mrow.haven.open .mname { color: var(--amber); animation: blink 1.2s steps(2) infinite; }
+  #missionFoot { margin-top: 3px; padding-top: 3px; border-top: 1px solid var(--hair); font-size: 9.5px; line-height: 1.35; }
+  #missionFoot .dim { color: var(--dim); }
+
+  /* Bottom-left: radar */
+  #radarPanel { position: fixed; left: 12px; bottom: 12px; padding: 6px 8px 5px; z-index: 5; }
+  #radarPanel .lbl { display: block; margin-bottom: 3px; }
+  #radarCanvas { display: block; cursor: pointer; }
+
+  /* Bottom-center: hint strip + scan pill + toast */
+  #hintStrip { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 5; font-size: 10px; letter-spacing: 0.06em; color: var(--dim); background: var(--glass); border: 1px solid var(--hair); padding: 5px 11px; white-space: nowrap; }
+  #hintStrip b { color: var(--cyan); }
+  #scanPill { position: fixed; left: 50%; bottom: 48px; transform: translateX(-50%); z-index: 6; font-size: 11px; font-weight: 700; letter-spacing: 0.1em; color: var(--cyan); background: rgba(8, 16, 34, 0.85); border: 1px solid var(--cyan-dim); padding: 6px 13px; opacity: 0; pointer-events: none; transition: opacity 0.2s; white-space: nowrap; }
+  #scanPill.show { opacity: 1; }
+  #toast { position: fixed; left: 50%; top: 52px; transform: translateX(-50%); z-index: 6; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; padding: 7px 15px; background: rgba(8, 16, 34, 0.85); border: 1px solid var(--cyan-dim); color: var(--cyan); opacity: 0; pointer-events: none; transition: opacity 0.25s; white-space: nowrap; }
+  #toast.show { opacity: 1; }
+  #toast.ok { border-color: rgba(95, 255, 138, 0.6); color: var(--green); }
+  #toast.warn { border-color: rgba(255, 107, 107, 0.6); color: var(--red); }
+
+  /* Sector chart overlay */
+  #chartOverlay { position: fixed; inset: 0; z-index: 20; display: none; align-items: center; justify-content: center; background: rgba(3, 6, 16, 0.72); backdrop-filter: blur(3px); }
+  #chartOverlay.visible { display: flex; }
+  .chartBox { width: min(920px, 94vw); background: rgba(7, 13, 32, 0.96); border: 1px solid var(--cyan-dim); padding: 14px 16px 12px; }
+  .chartBox header { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 10px; }
+  .chartBox header h2 { font-size: 15px; letter-spacing: 0.22em; color: var(--cyan); }
+  .chartBox header .sub { font-size: 10px; letter-spacing: 0.18em; color: var(--dim); }
+  #chartClose { background: none; border: 1px solid var(--hair); color: var(--txt); font: inherit; font-size: 12px; padding: 4px 10px; cursor: pointer; }
+  #chartClose:hover { border-color: var(--cyan); color: var(--cyan); }
+  #chartCanvas { width: 100%; height: auto; display: block; background: #070d20; }
+
+  /* Mission complete overlay */
+  #completeOverlay { position: fixed; inset: 0; z-index: 30; display: none; align-items: center; justify-content: center; background: rgba(3, 6, 16, 0.55); }
+  #completeOverlay.visible { display: flex; }
+  .completeBox { width: 560px; max-width: 92vw; text-align: center; background: rgba(7, 13, 32, 0.94); border: 1px solid rgba(255, 217, 160, 0.55); padding: 30px 34px 24px; box-shadow: 0 0 60px rgba(255, 179, 107, 0.15); }
+  .completeBox h2 { font-size: 30px; letter-spacing: 0.18em; color: #ffd9a0; text-shadow: 0 0 18px rgba(255, 179, 107, 0.6); }
+  .completeBox p { font-size: 12px; color: var(--dim); margin: 10px 0 18px; letter-spacing: 0.04em; }
+  #completeStats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 28px; text-align: left; font-size: 13px; }
+  #completeStats div { display: flex; justify-content: space-between; border-bottom: 1px solid rgba(113, 228, 255, 0.12); padding-bottom: 5px; }
+  #completeStats span { color: var(--dim); }
+  #completeStats b { color: #ffd9a0; }
+  .completeBox .again { margin-top: 18px; font-size: 12px; letter-spacing: 0.1em; color: var(--amber); }
+
+  /* Cinema mode: letterbox + no chrome over the frame */
+  .letterbox { position: fixed; left: 0; right: 0; height: 0; background: #000; z-index: 15; transition: height 0.4s ease; }
+  #letterboxTop { top: 0; }
+  #letterboxBottom { bottom: 0; }
+  body.cinema .letterbox { height: 7vh; }
+  body.cinema #hintStrip, body.cinema #toast, body.cinema #scanPill { opacity: 0 !important; }
+  /* In cinema mode the top row drops below the letterbox bar. */
+  body.cinema #topLeft, body.cinema #cargoBar, body.cinema #topRight { top: calc(7vh + 8px); }
+  body.cinema #radarPanel { bottom: calc(7vh + 8px); }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="topLeft" class="panel">
+  <h1>STARLIGHT DRIFT</h1>
+  <div class="sub"><span id="hudTimer">T+00:00</span> · KESTREL SECTOR</div>
+</div>
+
+<div id="cargoBar">
+  <div class="pill"><span class="lbl">He-3</span><span class="num" id="he3Val">0/120</span></div>
+  <div class="pill amber"><span class="lbl">Titanium</span><span class="num" id="tiVal">0/60</span></div>
+  <div class="pill amber"><span class="lbl">Credits</span><span class="num" id="crVal">0</span></div>
+</div>
+
+<div id="topRight">
+  <div class="scoreRow"><span class="lbl">Score</span><span class="num" id="scoreVal">0</span><span class="lbl">Worlds</span><span class="num" id="worldsVal">0/6</span></div>
+  <div class="gaugeRow"><span class="lbl">Fuel</span><div class="segbar" id="fuelBar"></div><span class="num" id="fuelVal">100%</span></div>
+  <div class="gaugeRow"><span class="lbl">Hull</span><div class="segbar" id="hullBar"></div><span class="num" id="hullVal">100%</span></div>
+</div>
+
+<div id="logPanel" class="panel">
+  <span class="lbl">Discovery Log</span>
+  <div id="logList"></div>
+</div>
+
+<div id="missionPanel" class="panel">
+  <span class="lbl">Mission — Chart the Sector</span>
+  <div id="missionList"></div>
+  <div id="missionFoot"></div>
+</div>
+
+<div id="radarPanel" class="panel">
+  <span class="lbl">Sector Map</span>
+  <canvas id="radarCanvas" width="132" height="96" title="Open sector chart"></canvas>
+</div>
+
+<div id="hintStrip"><b>W</b> THRUST · <b>A/D</b> STEER · <b>S</b> BRAKE · <b>SHIFT</b> BOOST · <b>TAB</b> NAV · <b>M</b> CHART · <b>E</b> DOCK · <b>C</b> CINEMA</div>
+<div id="scanPill"></div>
+<div id="toast" class="toast"></div>
+
+<div id="chartOverlay">
+  <div class="chartBox">
+    <header><h2>SECTOR CHART</h2><span class="sub">KESTREL SECTOR · CLICK A WORLD TO SET NAV</span><button id="chartClose">CLOSE [M]</button></header>
+    <canvas id="chartCanvas" width="880" height="520"></canvas>
+  </div>
+</div>
+
+<div id="completeOverlay">
+  <div class="completeBox">
+    <h2>MISSION COMPLETE</h2>
+    <p>All six worlds charted. The charts are home.</p>
+    <div id="completeStats"></div>
+    <p class="again">The Kestrel sector is mapped — thanks to you, pilot.<br>Press R to fly again</p>
+  </div>
+</div>
+
+<div class="letterbox" id="letterboxTop"></div>
+<div class="letterbox" id="letterboxBottom"></div>
+
+<script src="src/rng.js"></script>
+<script src="src/config.js"></script>
+<script src="src/render/space.js"></script>
+<script src="src/render/planets.js"></script>
+<script src="src/render/ship.js"></script>
+<script src="src/render/chart.js"></script>
+<script src="src/ui/hud.js"></script>
+<script src="src/main.js"></script>
+</body>
 </html>
