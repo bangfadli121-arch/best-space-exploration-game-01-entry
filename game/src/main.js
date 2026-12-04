@@ -1,325 +1,267 @@
-// STARLIGHT DRIFT — entry point and game loop.
-// Owns the game state, the mode machine (title / play / win / lose / paused),
-// scanning, collisions, docking, the discovery log and the win/lose checks.
-// Rendering lives in render.js, the HUD in hud.js, physics in ship.js.
-import { VIEW_W, VIEW_H, WORLD_W, WORLD_H, MISSION, SCAN_SECONDS, STATION_DOCK_RANGE, SCAN_RANGE, HULL_MAX, FUEL_MAX, HULL_ASTEROID_HIT, HULL_STATION_REPAIR, FUEL_STATION_RATE, FUEL_SCAN_BONUS } from './config.js';
-import { buildWorld, planetById } from './world.js';
-import { createShip, stepShip, drawShip } from './ship.js';
-import { createInput, consumeEdge, consumeClick } from './input.js';
+// STARLIGHT DRIFT — entry point. Canvas setup, the game loop, camera,
+// click-to-set-course, and the debug handle the playtest driver reads.
+// In shot mode (?shot=1-play-rich&seed=1) the frame is frozen at a fixed
+// time so screenshots are reproducible.
+import { Background } from './render/starfield.js';
+import { PlanetRenderer } from './render/planets.js';
+import { ShipRenderer } from './render/ship.js';
+import { StationRenderer } from './render/station.js';
+import { Effects } from './render/effects.js';
+import { makeState, update, resetState, canDock, liveScore } from './game/state.js';
+import { worldsCharted } from './game/world.js';
+import { drawHud } from './ui/hud.js';
+import { drawStartScreen, drawCompleteScreen, drawFailedScreen, drawPaused } from './ui/screens.js';
+import { makeInput, attachInput } from './input.js';
 import { SoundBank } from './audio.js';
-import { drawScene, createCamera, followCamera } from './render.js';
-import { drawHud, drawTitle, drawWin, drawLose, drawPaused } from './hud.js';
 import { applyShot } from './shots.js';
-import { clamp, distance } from './rng.js';
+import { WORLD } from './config.js';
+
+const params = new URLSearchParams(location.search);
+const seed = Number(params.get('seed') || 1);
+const shotName = params.get('shot');
+const SHOT_TIME = 12.0;
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 
-function newGame() {
-  const world = buildWorld();
-  return {
-    mode: 'title',
-    world,
-    ship: createShip(world.station.x + 90, world.station.y - 40),
-    camera: createCamera(),
-    particles: [],
-    log: [],
-    resources: { he3: 0, ti: 0, credits: 0 },
-    fuel: FUEL_MAX,
-    hull: HULL_MAX,
-    score: 0,
-    time: 0,
-    discoveries: 0,
-    navTarget: null,
-    waypoint: null,
-    scan: null,
-    nearestPlanet: null,
-    nearStation: false,
-    shake: 0,
-    muted: false,
-    worldsCharted() {
-      return this.world.planets.filter((p) => p.charted).length;
-    },
-    missionReady() {
-      return this.worldsCharted() >= MISSION.worldsNeeded
-        && this.resources.he3 >= MISSION.he3Needed
-        && this.resources.ti >= MISSION.tiNeeded;
-    },
-  };
+const state = makeState(seed);
+const background = new Background(seed);
+const planets = new PlanetRenderer(state.world.planets);
+const shipFx = new ShipRenderer();
+const stationFx = new StationRenderer();
+const fx = new Effects();
+const input = makeInput();
+const audio = new SoundBank();
+
+let vw = 0;
+let vh = 0;
+let shotMode = false;
+
+function resize() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  vw = window.innerWidth;
+  vh = window.innerHeight;
+  canvas.width = Math.round(vw * dpr);
+  canvas.height = Math.round(vh * dpr);
+  canvas.style.width = `${vw}px`;
+  canvas.style.height = `${vh}px`;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
+window.addEventListener('resize', resize);
+resize();
 
-const game = newGame();
-const input = createInput(canvas);
-const sounds = new SoundBank();
-window.__STARLIGHT__ = game;
-
-function addLog(text, kind = 'info') {
-  game.log.push({ text, kind });
-  if (game.log.length > 40) game.log.shift();
-}
-
-function burst(x, y, color, count, speed) {
-  for (let i = 0; i < count; i += 1) {
-    const a = Math.random() * Math.PI * 2;
-    const v = speed * (0.4 + Math.random() * 0.8);
-    game.particles.push({
-      x, y,
-      vx: Math.cos(a) * v, vy: Math.sin(a) * v,
-      life: 0.7 + Math.random() * 0.5, maxLife: 1.2,
-      size: 1.5 + Math.random() * 2.5,
-      color,
-    });
+// Shot presets freeze the frame: no updates, fixed animation time.
+if (shotName && applyShot(state, shipFx, shotName)) {
+  shotMode = true;
+  state.t = SHOT_TIME;
+  if (state.mode === 'start') {
+    state.camera.x = 300;
+    state.camera.y = 550;
   }
 }
 
-function chartPlanet(planet) {
-  planet.charted = true;
-  planet.scanProgress = 0;
-  game.resources.he3 += planet.yield.he3;
-  game.resources.ti += planet.yield.ti;
-  game.resources.credits += planet.yield.credits;
-  game.fuel = clamp(game.fuel + FUEL_SCAN_BONUS, 0, FUEL_MAX);
-  game.score += 100 + planet.yield.credits;
-  game.discoveries += 1;
-  addLog(`${planet.name} charted — ${planet.blurb}`, 'discovery');
-  addLog(`+${planet.yield.he3} He-3 · +${planet.yield.ti} Ti · +${planet.yield.credits} Cr`, 'good');
-  burst(planet.x, planet.y, 'rgba(255, 209, 102, A)', 26, 120);
-  burst(game.ship.x, game.ship.y, 'rgba(87, 230, 255, A)', 14, 80);
-  sounds.discovery();
-}
+input.onKey = (code) => {
+  audio.ensure();
+  if (code === 'Enter') {
+    if (state.mode === 'start') {
+      state.mode = 'playing';
+      state.log.length = 0;
+      audio.blip(520, 0.1);
+    }
+  }
+  if (code === 'KeyR') {
+    if (state.mode === 'complete' || state.mode === 'failed') {
+      resetState(state);
+      state.mode = 'start';
+    }
+  }
+  if (code === 'KeyP' && state.mode === 'playing') state.paused = !state.paused;
+  if (code === 'KeyM') audio.toggleMute();
+};
 
-function startScan(planet) {
-  game.scan = { planet, progress: 0 };
-  sounds.blip();
-}
-
-function nearestPlanetToShip() {
+input.onClick = (e) => {
+  audio.ensure();
+  if (state.mode === 'start') {
+    state.mode = 'playing';
+    return;
+  }
+  if (state.mode !== 'playing') return;
+  const rect = canvas.getBoundingClientRect();
+  const sx = e.clientX - rect.left;
+  const sy = e.clientY - rect.top;
+  const wx = sx + state.camera.x;
+  const wy = sy + state.camera.y;
   let best = null;
   let bestD = Infinity;
-  for (const planet of game.world.planets) {
-    const d = distance(game.ship.x, game.ship.y, planet.x, planet.y) - planet.radius;
-    if (d < bestD) {
+  for (const p of state.world.planets) {
+    const d = Math.hypot(wx - p.x, wy - p.y);
+    if (d < p.radius + 30 && d < bestD) {
+      best = p;
       bestD = d;
-      best = planet;
     }
   }
-  return bestD < SCAN_RANGE + 40 ? best : null;
-}
-
-function hoveredPlanetAt(screenX, screenY) {
-  const wx = screenX + game.camera.x;
-  const wy = screenY + game.camera.y;
-  for (const planet of game.world.planets) {
-    if (distance(wx, wy, planet.x, planet.y) < planet.radius + 18) return planet;
-  }
-  return null;
-}
-
-function handleClick(click) {
-  if (!click) return;
-  sounds.ensure();
-  if (game.mode === 'title') {
-    game.mode = 'play';
-    addLog('LUMEN away — chart the Kestrel sector', 'good');
-    addLog('VESKAR 420 km — rust deserts, rich Ti', 'info');
+  if (best) {
+    state.course = best.id;
+    audio.blip(740, 0.06);
     return;
   }
-  if (game.mode !== 'play') return;
-  const planet = hoveredPlanetAt(click.x, click.y);
-  if (planet) {
-    game.navTarget = planet;
-    game.waypoint = null;
-    sounds.blip();
-    if (!planet.charted && distance(game.ship.x, game.ship.y, planet.x, planet.y) < planet.radius + SCAN_RANGE) {
-      startScan(planet);
-    }
-    return;
+  const st = state.world.station;
+  if (Math.hypot(wx - st.x, wy - st.y) < st.radius + 60) {
+    state.course = 'station';
+    audio.blip(740, 0.06);
   }
-  const station = game.world.station;
-  if (distance(click.x + game.camera.x, click.y + game.camera.y, station.x, station.y) < station.radius + 30) {
-    game.navTarget = station;
-    game.waypoint = null;
-    sounds.blip();
-    return;
-  }
-  game.waypoint = { x: click.x + game.camera.x, y: click.y + game.camera.y };
-  game.navTarget = null;
+};
+attachInput(input, canvas);
+
+function courseTarget() {
+  if (!state.course) return null;
+  if (state.course === 'station') return state.world.station;
+  return state.world.planets.find((p) => p.id === state.course) || null;
 }
 
-function stepPlay(dt, edges) {
-  game.time += dt;
-  const ship = game.ship;
-
-  game.fuel = stepShip(ship, input, game.fuel, dt);
-  if (ship.thrusting) sounds.startThrustHum();
-  else sounds.stopThrustHum();
-
-  // Asteroids drift and spin.
-  for (const ast of game.world.asteroids) {
-    ast.x += ast.vx * dt;
-    ast.y += ast.vy * dt;
-    ast.rot += ast.rotSpeed * dt;
-    ast.hitCooldown = Math.max(0, ast.hitCooldown - dt);
-    if (ast.x < 20 || ast.x > WORLD_W - 20) ast.vx *= -1;
-    if (ast.y < 20 || ast.y > WORLD_H - 20) ast.vy *= -1;
-    if (ast.hitCooldown <= 0 && distance(ship.x, ship.y, ast.x, ast.y) < ast.radius + 12) {
-      ast.hitCooldown = 0.9;
-      game.hull = Math.max(0, game.hull - HULL_ASTEROID_HIT);
-      ship.shieldFlash = 1;
-      game.shake = 9;
-      const a = Math.atan2(ship.y - ast.y, ship.x - ast.x);
-      ship.vx = Math.cos(a) * 190;
-      ship.vy = Math.sin(a) * 190;
-      burst(ship.x, ship.y, 'rgba(255, 107, 107, A)', 18, 140);
-      sounds.thud();
-      addLog('Asteroid strike! Hull -7', 'warn');
-      if (game.hull <= 0) {
-        game.mode = 'lose';
-        sounds.stopThrustHum();
-        burst(ship.x, ship.y, 'rgba(255, 209, 102, A)', 40, 220);
-      }
-    }
+function updateCamera(dt) {
+  if (shotMode) return;
+  let tx;
+  let ty;
+  if (state.mode === 'start') {
+    tx = 300;
+    ty = 550;
+  } else {
+    tx = state.ship.x - vw / 2;
+    ty = state.ship.y - vh / 2;
   }
-
-  // Docking: refuel + repair near Haven Ring.
-  const station = game.world.station;
-  game.nearStation = distance(ship.x, ship.y, station.x, station.y) < STATION_DOCK_RANGE;
-  if (game.nearStation) {
-    game.fuel = clamp(game.fuel + FUEL_STATION_RATE * dt, 0, FUEL_MAX);
-    game.hull = clamp(game.hull + HULL_STATION_REPAIR * dt, 0, HULL_MAX);
-    if (game.missionReady() && game.mode === 'play') {
-      game.mode = 'win';
-      game.score += Math.max(0, Math.round(600 - game.time));
-      sounds.stopThrustHum();
-      sounds.win();
-      addLog('Charts delivered. Mission complete!', 'discovery');
-    }
-  }
-
-  // Scanning.
-  game.nearestPlanet = nearestPlanetToShip();
-  if (edges.scan && !game.scan && game.nearestPlanet && !game.nearestPlanet.charted) {
-    const d = distance(ship.x, ship.y, game.nearestPlanet.x, game.nearestPlanet.y);
-    if (d < game.nearestPlanet.radius + SCAN_RANGE) startScan(game.nearestPlanet);
-  }
-  if (game.scan) {
-    const planet = game.scan.planet;
-    const d = distance(ship.x, ship.y, planet.x, planet.y);
-    if (d > planet.radius + SCAN_RANGE + 60) {
-      game.scan = null;
-      addLog(`Scan of ${planet.name} interrupted — flew out of range`, 'warn');
-    } else {
-      game.scan.progress += dt / SCAN_SECONDS;
-      if (Math.random() < dt * 6) sounds.scanTick();
-      if (game.scan.progress >= 1) {
-        chartPlanet(planet);
-        game.scan = null;
-      }
-    }
-  }
-
-  // Particles.
-  for (const p of game.particles) {
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-    p.vx *= 0.98;
-    p.vy *= 0.98;
-    p.life -= dt;
-  }
-  game.particles = game.particles.filter((p) => p.life > 0);
-  game.shake = Math.max(0, game.shake - dt * 22);
-
-  // Thrust exhaust puffs.
-  if (ship.thrusting && Math.random() < dt * 40) {
-    const back = ship.angle + Math.PI;
-    game.particles.push({
-      x: ship.x + Math.cos(back) * 12, y: ship.y + Math.sin(back) * 12,
-      vx: Math.cos(back) * 60 + (Math.random() - 0.5) * 30,
-      vy: Math.sin(back) * 60 + (Math.random() - 0.5) * 30,
-      life: 0.4, maxLife: 0.4, size: 2,
-      color: 'rgba(255, 180, 80, A)',
-    });
-  }
-
-  followCamera(game.camera, ship.x, ship.y);
+  tx = Math.max(0, Math.min(WORLD.width - vw, tx));
+  ty = Math.max(0, Math.min(WORLD.height - vh, ty));
+  const k = 1 - Math.exp(-5 * dt);
+  state.camera.x += (tx - state.camera.x) * k;
+  state.camera.y += (ty - state.camera.y) * k;
 }
 
+function render() {
+  const t = shotMode ? SHOT_TIME : state.t;
+  const cam = state.camera;
+
+  background.draw(ctx, cam, vw, vh, t);
+
+  // Station.
+  const st = state.world.station;
+  stationFx.draw(ctx, { x: st.x - cam.x, y: st.y - cam.y, radius: st.radius }, t, canDock(state));
+
+  // Planets.
+  for (const p of state.world.planets) {
+    const sx = p.x - cam.x;
+    const sy = p.y - cam.y;
+    if (sx < -p.radius - 60 || sx > vw + p.radius + 60 || sy < -p.radius - 60 || sy > vh + p.radius + 60) continue;
+    planets.draw(ctx, p, sx, sy, t);
+    // Name label under the planet.
+    ctx.font = '600 11px ui-monospace, Menlo, Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = p.charted ? '#4ade80' : '#dbeafe';
+    ctx.fillText(p.name, sx, sy + p.radius + 18);
+  }
+
+  // Course line: dashed amber from the ship to its target.
+  const target = courseTarget();
+  if (target && state.mode === 'playing') {
+    const tx = target.x - cam.x;
+    const ty = target.y - cam.y;
+    const sx = state.ship.x - cam.x;
+    const sy = state.ship.y - cam.y;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.75)';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([7, 7]);
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(tx, ty);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const km = Math.round(Math.hypot(state.ship.x - target.x, state.ship.y - target.y) / 10);
+    const mx = (sx + tx) / 2;
+    const my = (sy + ty) / 2;
+    ctx.font = '700 11px ui-monospace, Menlo, Consolas, monospace';
+    ctx.fillStyle = '#0b1020';
+    const label = `${km} km`;
+    const w = ctx.measureText(label).width + 10;
+    ctx.fillRect(mx - w / 2, my - 16, w, 16);
+    ctx.fillStyle = '#67e8f9';
+    ctx.fillText(label, mx, my - 4);
+    ctx.restore();
+  }
+
+  // Asteroids.
+  state.world.asteroids.draw(ctx, cam, vw, vh);
+
+  // Scan ring while a scan runs.
+  if (state.scan.planet) {
+    const p = state.scan.planet;
+    fx.drawScanRing(ctx, p.x - cam.x, p.y - cam.y, p.radius, state.scan.progress, t);
+    ctx.font = '700 12px ui-monospace, Menlo, Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#67e8f9';
+    ctx.fillText(
+      `SCANNING ${p.name} ${Math.round(state.scan.progress * 100)}%`,
+      p.x - cam.x,
+      p.y - cam.y - p.radius - 34,
+    );
+  }
+
+  // Ship + trail. The trail only decays in live play — in shot mode the
+  // seeded trail stays exactly as the preset placed it.
+  const thrusting = input.up && state.fuel.value > 0 && state.mode === 'playing' && !state.paused;
+  if (thrusting) shipFx.emitTrail(state.ship, 1 / 60);
+  if (!shotMode) shipFx.update(1 / 60);
+  shipFx.draw(ctx, { x: state.ship.x - cam.x, y: state.ship.y - cam.y, angle: state.ship.angle }, t, thrusting);
+
+  // Particles + floating text.
+  fx.drawWorld(ctx, cam);
+
+  // Cinematic vignette: darkens the frame edges, never the HUD.
+  const vg = ctx.createRadialGradient(vw / 2, vh / 2, vh * 0.42, vw / 2, vh / 2, vh * 0.95);
+  vg.addColorStop(0, 'rgba(2, 4, 12, 0)');
+  vg.addColorStop(1, 'rgba(2, 4, 12, 0.34)');
+  ctx.fillStyle = vg;
+  ctx.fillRect(0, 0, vw, vh);
+
+  // HUD (not on the title screen).
+  if (state.mode !== 'start') drawHud(ctx, state, vw, vh);
+
+  // Screens.
+  if (state.mode === 'start') drawStartScreen(ctx, state, vw, vh);
+  if (state.mode === 'complete') drawCompleteScreen(ctx, state, vw, vh);
+  if (state.mode === 'failed') drawFailedScreen(ctx, state, vw, vh);
+  if (state.paused && state.mode === 'playing') drawPaused(ctx, vw, vh);
+
+  fx.drawFlash(ctx, vw, vh);
+}
+
+let last = performance.now();
 function frame(now) {
-  const dt = Math.min(0.05, (now - frame.last) / 1000 || 0.016);
-  frame.last = now;
-  if (!game.frozen) game.world.time += dt;
-
-  const edges = consumeEdge(input);
-  const click = consumeClick(input);
-
-  if (edges.mute) {
-    game.muted = !game.muted;
-    sounds.setMuted(game.muted);
-    addLog(game.muted ? 'Sound muted' : 'Sound on', 'info');
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (!shotMode) {
+    state.world.asteroids.update(dt);
+    fx.update(dt);
+    update(state, input, fx, audio, dt);
+    updateCamera(dt);
   }
-
-  if (game.frozen) {
-    // Screenshot state: render the composed frame, no simulation.
-  } else if (game.mode === 'title') {
-    if (edges.confirm || click) handleClick(click ?? { x: VIEW_W / 2, y: VIEW_H / 2 });
-    // Slow drift of the title backdrop.
-    game.camera.x = 0;
-    game.camera.y = 1010;
-  } else if (game.mode === 'play') {
-    if (edges.pause) {
-      game.mode = 'paused';
-      sounds.stopThrustHum();
-    } else {
-      handleClick(click);
-      stepPlay(dt, edges);
-    }
-  } else if (game.mode === 'paused') {
-    if (edges.pause || edges.confirm) game.mode = 'play';
-  } else if (game.mode === 'win' || game.mode === 'lose') {
-    if (edges.restart || click) {
-      const fresh = newGame();
-      Object.assign(game, fresh);
-      game.mode = 'play';
-      addLog('LUMEN away — chart the Kestrel sector', 'good');
-    }
-  }
-
-  // Render.
-  ctx.save();
-  if (game.shake > 0) {
-    ctx.translate((Math.random() - 0.5) * game.shake, (Math.random() - 0.5) * game.shake);
-  }
-  const hovered = game.mode === 'play' ? hoveredPlanetAt(input.mouseX, input.mouseY) : null;
-  drawScene(ctx, game, hovered);
-  // The ship lives in world space: translate by the camera before drawing it.
-  ctx.save();
-  ctx.translate(-game.camera.x, -game.camera.y);
-  drawShip(ctx, game.ship, game.world.time);
-  ctx.restore();
-  if (game.mode !== 'title') drawHud(ctx, game, hovered);
-  ctx.restore();
-
-  if (game.mode === 'title') drawTitle(ctx, game);
-  if (game.mode === 'win') drawWin(ctx, game);
-  if (game.mode === 'lose') drawLose(ctx, game);
-  if (game.mode === 'paused') drawPaused(ctx);
-
+  render();
   requestAnimationFrame(frame);
 }
-frame.last = 0;
-
-// Screenshot states: ?shot=start|play|discover|end — composed frozen frames.
-// A shot frame renders once and keeps rendering the same frame (the loop
-// still runs for particles/time, but positions are fixed by the snapshot).
-const params = new URLSearchParams(window.location.search);
-const shot = params.get('shot');
-if (shot) {
-  applyShot(game, shot);
-  // Freeze the clock so the frame is identical on every capture.
-  game.world.time = 3.2;
-  game.frozen = true;
-}
-
-canvas.width = VIEW_W;
-canvas.height = VIEW_H;
 requestAnimationFrame(frame);
+
+// Debug handle for the headless playtest driver. Fuel is exposed as a plain
+// number, matching the driver's expectations.
+window.__STARLIGHT__ = {
+  get mode() { return state.mode; },
+  get ship() { return state.ship; },
+  get fuel() { return state.fuel.value; },
+  get log() { return state.log; },
+  get world() { return state.world; },
+  get resources() { return state.resources; },
+  get score() { return state.score; },
+  get discoveries() { return state.discoveries; },
+  get camera() { return state.camera; },
+  worldsCharted() { return worldsCharted(state.world); },
+  state,
+};
