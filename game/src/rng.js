@@ -1,6 +1,5 @@
-// STARLIGHT DRIFT — small seeded random helpers.
-// One mulberry32 stream per purpose, so the starfield, nebulae and asteroid
-// shapes are identical on every load while gameplay stays free.
+// Seeded random numbers (mulberry32) so the sector, starfield and every
+// screenshot render exactly the same way for a given seed.
 export function mulberry32(seed) {
   let a = seed >>> 0;
   return function next() {
@@ -12,28 +11,9 @@ export function mulberry32(seed) {
   };
 }
 
-export function range(rng, min, max) {
-  return min + rng() * (max - min);
-}
-
-export function pick(rng, list) {
-  return list[Math.floor(rng() * list.length)];
-}
-
-export function clamp(value, min, max) {
-  return value < min ? min : value > max ? max : value;
-}
-
-export function lerp(a, b, t) {
-  return a + (b - a) * t;
-}
-
-export function distance(ax, ay, bx, by) {
-  const dx = bx - ax;
-  const dy = by - ay;
-  return Math.sqrt(dx * dx + dy * dy);
-}
-
-export function angleTo(ax, ay, bx, by) {
-  return Math.atan2(by - ay, bx - ax);
+// A tiny deterministic value-noise helper for organic surface detail.
+export function hash2(x, y, seed) {
+  let h = (seed ^ Math.imul(x, 374761393) ^ Math.imul(y, 668265263)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
