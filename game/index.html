@@ -2,215 +2,192 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>STARLIGHT DRIFT — Chart the Kestrel Sector</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<link rel="icon" href="data:,">
+<title>AETHER DRIFT — Space Exploration</title>
 <style>
-  :root {
-    --cyan: #7fe8ff;
-    --cyan-dim: rgba(127, 232, 255, 0.55);
-    --amber: #ffb36b;
-    --green: #5fff8a;
-    --red: #ff6b6b;
-    --glass: rgba(8, 16, 34, 0.66);
-    --hair: rgba(113, 228, 255, 0.24);
-    --txt: #cfe6ff;
-    --dim: rgba(159, 194, 255, 0.65);
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #050914; font-family: "Segoe UI", system-ui, sans-serif; color: #dff2ff; }
+  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .panel { background: rgba(6, 20, 38, 0.72); border: 1px solid rgba(96, 190, 255, 0.35); border-radius: 10px; backdrop-filter: blur(3px); }
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+  #topBar { position: absolute; top: 10px; left: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .res { padding: 6px 12px; font-size: 15px; font-weight: 700; letter-spacing: 0.4px; }
+  .res b { color: #ffd76a; font-size: 17px; }
+  .res .lbl { color: #8fd0ff; font-size: 11px; font-weight: 600; letter-spacing: 1px; }
+  #titleTag { padding: 6px 12px; font-size: 15px; font-weight: 800; letter-spacing: 2px; color: #aee6ff; }
+  #mapBox { position: absolute; top: 10px; right: 10px; padding: 6px; text-align: center; }
+  #mapBox .cap { font-size: 10px; letter-spacing: 2px; color: #8fd0ff; margin-bottom: 3px; }
+  #minimap { width: 168px; height: 168px; display: block; border-radius: 6px; }
+  #ordersBox { position: absolute; left: 10px; top: 96px; padding: 10px 12px; width: 218px; }
+  #ordersBox h3, #logBox h3 { font-size: 11px; letter-spacing: 2px; color: #8fd0ff; margin-bottom: 6px; }
+  #orders div { font-size: 13px; padding: 2px 0 2px 20px; position: relative; color: #cfeaff; }
+  #orders div::before { content: "○"; position: absolute; left: 0; color: #ffd76a; }
+  #orders div.done { color: #7dffab; text-decoration: line-through; }
+  #orders div.done::before { content: "●"; color: #3aff88; }
+  #logBox { position: absolute; left: 10px; bottom: 118px; padding: 10px 12px; width: 340px; max-width: 44vw; }
+  #log { font-size: 12.5px; line-height: 1.45; }
+  #log div { padding: 1px 0; color: #d6ecff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #log span { color: #7fb8e8; font-size: 11px; margin-right: 5px; }
+  #bars { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); width: min(520px, 62vw); padding: 8px 14px; }
+  .barRow { display: flex; align-items: center; gap: 8px; margin: 3px 0; font-size: 12px; font-weight: 700; letter-spacing: 1px; }
+  .barRow .num { width: 34px; text-align: right; color: #fff; }
+  .barTrack { flex: 1; height: 12px; background: rgba(255,255,255,0.12); border-radius: 6px; overflow: hidden; }
+  .barFill { height: 100%; border-radius: 6px; transition: width 0.15s; }
+  #fuelBar { background: linear-gradient(90deg, #1e90ff, #5ad1ff); width: 100%; }
+  #hullBar { background: linear-gradient(90deg, #ff5a3c, #ffb03c); width: 100%; }
+  #speedLine { text-align: center; font-size: 13px; color: #aee6ff; margin-top: 2px; }
+  #prompt { position: absolute; left: 50%; bottom: 108px; transform: translateX(-50%); padding: 8px 18px; font-size: 15px; font-weight: 700; letter-spacing: 0.5px; color: #fff; background: rgba(6, 28, 52, 0.8); border: 1px solid rgba(120, 210, 255, 0.5); border-radius: 8px; white-space: nowrap; }
+  /* tall screens: the prompt bar sits higher (clear of the waypoint pill);
+     on short frames (e.g. the 480px dossier cover) it stays low so it never
+     covers the hero ship — the pill-avoidance code handles the pill either way */
+  @media (min-height: 600px) { #prompt { bottom: 152px; } }
+  #danger { position: absolute; left: 50%; top: 58px; transform: translateX(-50%); padding: 7px 16px; font-size: 14px; font-weight: 800; letter-spacing: 1.5px; color: #1a1200; background: rgba(255, 200, 40, 0.92); border: 1px solid #ffd76a; border-radius: 8px; white-space: nowrap; }
+  #danger.red { color: #fff; background: rgba(220, 40, 30, 0.92); border-color: #ff8a7a; animation: dangerBlink 0.7s steps(2) infinite; }
+  @keyframes dangerBlink { 50% { opacity: 0.55; } }
+  #message { position: absolute; left: 50%; top: 18%; transform: translateX(-50%); padding: 10px 22px; font-size: 18px; font-weight: 800; letter-spacing: 1px; color: #ffe9a8; background: rgba(6, 20, 38, 0.78); border: 1px solid rgba(255, 215, 106, 0.55); border-radius: 10px; text-align: center; max-width: 80vw; }
+  #scanBar { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); width: min(420px, 70vw); padding: 8px 12px; display: none; }
+  #scanBar .scanLabel { font-size: 13px; font-weight: 700; letter-spacing: 1px; color: #8fe8ff; margin-bottom: 5px; text-align: center; }
+  #scanBar .scanTrack { height: 10px; background: rgba(255,255,255,0.12); border-radius: 5px; overflow: hidden; }
+  #scanBar .scanFill { height: 100%; width: 0%; background: linear-gradient(90deg, #22d3ee, #a5f3fc); }
+  #waypoint { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); display: none; align-items: center; gap: 6px; padding: 5px 10px; font-size: 12px; font-weight: 800; letter-spacing: 1.5px; color: #8fe8ff; background: rgba(6, 28, 52, 0.72); border: 1px solid rgba(120, 210, 255, 0.55); border-radius: 20px; pointer-events: none; white-space: nowrap; }
+  #waypoint .wpDiamond { color: #ffd76a; font-size: 14px; }
+  #waypoint.edge { opacity: 0.75; border-color: rgba(255, 215, 106, 0.7); }
+  #actions { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 8px; pointer-events: auto; }
+  .abtn { min-width: 64px; min-height: 52px; padding: 10px 12px; font-size: 13px; font-weight: 800; letter-spacing: 0.5px; color: #eaf7ff; background: rgba(10, 34, 60, 0.85); border: 1px solid rgba(120, 210, 255, 0.6); border-radius: 10px; cursor: pointer; }
+  .abtn:active { background: rgba(40, 110, 180, 0.9); }
+  .abtn.cool { opacity: 0.45; }
+  #muteBtn { position: absolute; right: 12px; top: 196px; pointer-events: auto; padding: 6px 10px; font-size: 11px; font-weight: 700; color: #aee6ff; background: rgba(6, 20, 38, 0.72); border: 1px solid rgba(96, 190, 255, 0.35); border-radius: 8px; cursor: pointer; }
+  #joy { position: absolute; left: 14px; bottom: 118px; width: 128px; height: 128px; border-radius: 50%; background: rgba(10, 34, 60, 0.5); border: 1px solid rgba(120, 210, 255, 0.45); pointer-events: auto; display: none; }
+  #joyKnob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%; background: rgba(120, 210, 255, 0.55); border: 1px solid #bfe9ff; }
+  @media (pointer: coarse) { #joy { display: block; } #logBox { bottom: 262px; } }
+  .screen { position: fixed; inset: 0; z-index: 10; display: none; align-items: center; justify-content: center; background: rgba(3, 8, 18, 0.55); }
+  /* title screen: sheer overlay + glassy card so the ship orbiting VESKAR
+     behind it is the backdrop, not a black wall */
+  #titleScreen { background: rgba(3, 8, 18, 0.28); }
+  #titleScreen .card { background: rgba(6, 20, 38, 0.55); backdrop-filter: blur(2px); }
+  #titleScreen .card h1 { text-shadow: 0 0 24px rgba(120, 200, 255, 0.65), 0 2px 0 rgba(0, 0, 0, 0.4); }
+  .card { width: min(640px, 92vw); padding: 28px 30px; text-align: center; background: rgba(6, 20, 38, 0.92); border: 1px solid rgba(120, 210, 255, 0.5); border-radius: 16px; }
+  .card h1 { font-size: 44px; letter-spacing: 6px; color: #bfe9ff; margin-bottom: 4px; }
+  .card h2 { font-size: 15px; letter-spacing: 3px; color: #ffd76a; font-weight: 700; margin-bottom: 14px; }
+  .card p { font-size: 15px; line-height: 1.6; color: #d6ecff; margin-bottom: 10px; }
+  .card .keys { font-size: 13.5px; color: #9fd4ff; line-height: 1.9; margin-bottom: 16px; }
+  .bigBtn { pointer-events: auto; padding: 14px 42px; font-size: 18px; font-weight: 800; letter-spacing: 2px; color: #04263f; background: linear-gradient(180deg, #7dd8ff, #2ea8ff); border: none; border-radius: 12px; cursor: pointer; }
+  .bigBtn:active { filter: brightness(1.2); }
+  #finalScore, #overScore { font-size: 17px; font-weight: 800; color: #ffe9a8; margin: 10px 0 16px; }
+  #dockPanel { position: fixed; right: 14px; top: 50%; transform: translateY(-50%); z-index: 9; width: 300px; padding: 16px; display: none; }
+  #dockPanel h3 { font-size: 13px; letter-spacing: 2px; color: #8fd0ff; margin-bottom: 4px; }
+  #dockPanel .cr { font-size: 14px; font-weight: 700; color: #ffd76a; margin-bottom: 10px; }
+  #dockPanel .upg { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid rgba(120,210,255,0.2); font-size: 13px; }
+  #dockPanel .upg small { display: block; color: #9fd4ff; font-size: 11px; }
+  #dockPanel button { pointer-events: auto; padding: 7px 12px; font-size: 12px; font-weight: 800; color: #04263f; background: #7dd8ff; border: none; border-radius: 8px; cursor: pointer; white-space: nowrap; }
+  #dockPanel button:disabled { background: #3a5a74; color: #bcd8ea; cursor: default; }
+  #sellBtn { width: 100%; margin: 8px 0; padding: 10px; font-size: 14px; }
+  #closeDock { width: 100%; background: transparent; color: #aee6ff; border: 1px solid rgba(120,210,255,0.5); margin-top: 6px; }
+  @media (max-width: 760px) {
+    #ordersBox { display: none; }
+    #topBar { top: 8px; left: 8px; right: 112px; gap: 4px; }
+    #titleTag { display: none; }
+    .res { font-size: 11px; padding: 4px 7px; }
+    .res b { font-size: 13px; }
+    #mapBox { top: 8px; right: 8px; padding: 4px; }
+    #minimap { width: 92px; height: 92px; }
+    #muteBtn { top: 118px; right: 8px; }
+    #logBox { width: 210px; bottom: auto; top: 32%; font-size: 11px; padding: 7px 9px; max-height: 100px; overflow: hidden; }
+    #log { font-size: 11px; }
+    #message { top: 20%; font-size: 14px; padding: 8px 12px; max-width: 92vw; }
+    #prompt { bottom: auto; top: 46%; font-size: 12px; white-space: normal; text-align: center; max-width: 92vw; }
+    #danger { top: 132px; font-size: 12px; max-width: 92vw; white-space: normal; text-align: center; }
+    #scanBar { top: 40%; }
+    #joy { left: 10px; bottom: 158px; width: 112px; height: 112px; }
+    #bars { left: 8px; right: 8px; width: auto; transform: none; bottom: 68px; padding: 6px 10px; }
+    #speedLine { font-size: 11px; }
+    #actions { left: 8px; right: 8px; bottom: 8px; justify-content: space-between; }
+    .abtn { flex: 1; min-width: 0; min-height: 48px; font-size: 11px; padding: 8px 4px; }
+    .card h1 { font-size: 30px; }
+    #dockPanel { width: 86vw; right: 7vw; }
   }
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  html, body { width: 100%; height: 100%; overflow: hidden; background: #060b1c; }
-  body { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: var(--txt); }
-  #game { position: fixed; inset: 0; display: block; }
-
-  .panel {
-    background: var(--glass);
-    border: 1px solid var(--hair);
-    backdrop-filter: blur(7px);
-    -webkit-backdrop-filter: blur(7px);
-    clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 6px 24px rgba(0, 0, 0, 0.35);
-  }
-  .lbl { font-size: 9px; font-weight: 600; letter-spacing: 0.16em; color: var(--cyan); text-transform: uppercase; }
-  .num { font-size: 12px; font-weight: 700; color: #fff; text-shadow: 0 0 8px rgba(127, 232, 255, 0.6); }
-  .num.pulse { animation: pulse 0.35s ease-out; }
-  @keyframes pulse { 0% { transform: scale(1.25); color: var(--amber); } 100% { transform: scale(1); } }
-
-  /* Top-left: title + timer */
-  #topLeft { position: fixed; left: 12px; top: 10px; padding: 6px 11px 5px; z-index: 5; }
-  #topLeft h1 { font-size: 14px; letter-spacing: 0.14em; color: var(--cyan); text-shadow: 0 0 12px rgba(127, 232, 255, 0.7); }
-  #topLeft .sub { font-size: 10px; color: var(--dim); letter-spacing: 0.08em; margin-top: 1px; }
-
-  /* Top-center: cargo pills */
-  #cargoBar { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; z-index: 5; }
-  .pill { background: var(--glass); border: 1px solid var(--hair); padding: 5px 9px; clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px); }
-  .pill .lbl { display: block; font-size: 8px; }
-  .pill .num { font-size: 12px; }
-  .pill.amber .num { color: var(--amber); text-shadow: 0 0 8px rgba(255, 179, 107, 0.6); }
-
-  /* Top-right: gauges + score */
-  #topRight { position: fixed; right: 12px; top: 10px; z-index: 5; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
-  .gaugeRow { display: flex; align-items: center; gap: 6px; background: var(--glass); border: 1px solid var(--hair); padding: 3px 8px; clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px); }
-  .gaugeRow .lbl { width: 30px; }
-  .gaugeRow .num { width: 32px; text-align: right; font-size: 11px; }
-  .segbar { display: flex; gap: 1px; }
-  .segbar .cell { width: 7px; height: 10px; background: rgba(127, 232, 255, 0.14); }
-  .segbar .cell.on { background: var(--amber); box-shadow: 0 0 6px rgba(255, 179, 107, 0.7); }
-  #hullBar .cell.on { background: var(--green); box-shadow: 0 0 6px rgba(95, 255, 138, 0.7); }
-  .segbar .cell.on.low { background: var(--red); box-shadow: 0 0 6px rgba(255, 107, 107, 0.8); animation: blink 0.7s steps(2) infinite; }
-  @keyframes blink { 50% { opacity: 0.35; } }
-  .scoreRow { display: flex; gap: 10px; background: var(--glass); border: 1px solid var(--hair); padding: 3px 9px; clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px); }
-  .scoreRow .num { color: var(--amber); }
-
-  /* Right column: log + mission — narrow instrument stack (~208px) */
-  #logPanel { position: fixed; right: 12px; top: 96px; width: 208px; padding: 7px 8px; z-index: 5; }
-  #logPanel .lbl { display: block; margin-bottom: 3px; border-bottom: 1px solid var(--hair); padding-bottom: 3px; }
-  #logList { min-height: 64px; }
-  .logline { font-size: 9px; line-height: 1.35; color: var(--txt); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .logline.sys { color: var(--cyan); }
-  .logline.ok { color: var(--green); }
-  .logline.gain { color: var(--amber); }
-  .logline.warn { color: var(--red); }
-
-  #missionPanel { position: fixed; right: 12px; top: 222px; width: 208px; padding: 6px 8px; z-index: 5; }
-  #missionPanel .lbl { display: block; margin-bottom: 3px; border-bottom: 1px solid var(--hair); padding-bottom: 2px; }
-  .mrow { display: flex; align-items: center; gap: 5px; font-size: 10px; line-height: 1.4; }
-  .mrow .tick { color: var(--dim); width: 11px; }
-  .mrow.done .tick { color: var(--green); }
-  .mrow.done .mname { color: var(--green); }
-  .mrow.nav .mname { color: var(--amber); }
-  .mrow .mname { letter-spacing: 0.06em; }
-  .mrow .mreward { margin-left: auto; color: var(--dim); font-size: 9px; white-space: nowrap; }
-  .mrow.haven.open .tick, .mrow.haven.open .mname { color: var(--amber); animation: blink 1.2s steps(2) infinite; }
-  #missionFoot { margin-top: 3px; padding-top: 3px; border-top: 1px solid var(--hair); font-size: 9.5px; line-height: 1.35; }
-  #missionFoot .dim { color: var(--dim); }
-
-  /* Bottom-left: radar */
-  #radarPanel { position: fixed; left: 12px; bottom: 12px; padding: 6px 8px 5px; z-index: 5; }
-  #radarPanel .lbl { display: block; margin-bottom: 3px; }
-  #radarCanvas { display: block; cursor: pointer; }
-
-  /* Bottom-center: hint strip + scan pill + toast */
-  #hintStrip { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 5; font-size: 10px; letter-spacing: 0.06em; color: var(--dim); background: var(--glass); border: 1px solid var(--hair); padding: 5px 11px; white-space: nowrap; }
-  #hintStrip b { color: var(--cyan); }
-  #scanPill { position: fixed; left: 50%; bottom: 48px; transform: translateX(-50%); z-index: 6; font-size: 11px; font-weight: 700; letter-spacing: 0.1em; color: var(--cyan); background: rgba(8, 16, 34, 0.85); border: 1px solid var(--cyan-dim); padding: 6px 13px; opacity: 0; pointer-events: none; transition: opacity 0.2s; white-space: nowrap; }
-  #scanPill.show { opacity: 1; }
-  #toast { position: fixed; left: 50%; top: 52px; transform: translateX(-50%); z-index: 6; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; padding: 7px 15px; background: rgba(8, 16, 34, 0.85); border: 1px solid var(--cyan-dim); color: var(--cyan); opacity: 0; pointer-events: none; transition: opacity 0.25s; white-space: nowrap; }
-  #toast.show { opacity: 1; }
-  #toast.ok { border-color: rgba(95, 255, 138, 0.6); color: var(--green); }
-  #toast.warn { border-color: rgba(255, 107, 107, 0.6); color: var(--red); }
-
-  /* Sector chart overlay */
-  #chartOverlay { position: fixed; inset: 0; z-index: 20; display: none; align-items: center; justify-content: center; background: rgba(3, 6, 16, 0.72); backdrop-filter: blur(3px); }
-  #chartOverlay.visible { display: flex; }
-  .chartBox { width: min(920px, 94vw); background: rgba(7, 13, 32, 0.96); border: 1px solid var(--cyan-dim); padding: 14px 16px 12px; }
-  .chartBox header { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 10px; }
-  .chartBox header h2 { font-size: 15px; letter-spacing: 0.22em; color: var(--cyan); }
-  .chartBox header .sub { font-size: 10px; letter-spacing: 0.18em; color: var(--dim); }
-  #chartClose { background: none; border: 1px solid var(--hair); color: var(--txt); font: inherit; font-size: 12px; padding: 4px 10px; cursor: pointer; }
-  #chartClose:hover { border-color: var(--cyan); color: var(--cyan); }
-  #chartCanvas { width: 100%; height: auto; display: block; background: #070d20; }
-
-  /* Mission complete / failed overlays */
-  #completeOverlay, #failOverlay { position: fixed; inset: 0; z-index: 30; display: none; align-items: center; justify-content: center; background: rgba(3, 6, 16, 0.55); }
-  #completeOverlay.visible, #failOverlay.visible { display: flex; }
-  .completeBox { width: 560px; max-width: 92vw; text-align: center; background: rgba(7, 13, 32, 0.94); border: 1px solid rgba(255, 217, 160, 0.55); padding: 30px 34px 24px; box-shadow: 0 0 60px rgba(255, 179, 107, 0.15); }
-  .completeBox h2 { font-size: 30px; letter-spacing: 0.18em; color: #ffd9a0; text-shadow: 0 0 18px rgba(255, 179, 107, 0.6); }
-  .completeBox p { font-size: 12px; color: var(--dim); margin: 10px 0 18px; letter-spacing: 0.04em; }
-  #completeStats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 28px; text-align: left; font-size: 13px; }
-  #completeStats div { display: flex; justify-content: space-between; border-bottom: 1px solid rgba(113, 228, 255, 0.12); padding-bottom: 5px; }
-  #completeStats span { color: var(--dim); }
-  #completeStats b { color: #ffd9a0; }
-  .completeBox .again { margin-top: 18px; font-size: 12px; letter-spacing: 0.1em; color: var(--amber); }
-  .failBox { width: 520px; max-width: 92vw; text-align: center; background: rgba(20, 8, 12, 0.94); border: 1px solid rgba(255, 107, 107, 0.55); padding: 30px 34px 24px; box-shadow: 0 0 60px rgba(255, 107, 107, 0.15); }
-  .failBox h2 { font-size: 28px; letter-spacing: 0.18em; color: #ff9a9a; text-shadow: 0 0 18px rgba(255, 107, 107, 0.6); }
-  .failBox p { font-size: 12px; color: var(--dim); margin: 10px 0 18px; letter-spacing: 0.04em; }
-  .failBox .again { margin-top: 18px; font-size: 12px; letter-spacing: 0.1em; color: var(--red); }
-
-  /* Cinema mode: letterbox + no chrome over the frame */
-  .letterbox { position: fixed; left: 0; right: 0; height: 0; background: #000; z-index: 15; transition: height 0.4s ease; }
-  #letterboxTop { top: 0; }
-  #letterboxBottom { bottom: 0; }
-  body.cinema .letterbox { height: 7vh; }
-  body.cinema #hintStrip, body.cinema #toast, body.cinema #scanPill { opacity: 0 !important; }
-  /* In cinema mode the top row drops below the letterbox bar. */
-  body.cinema #topLeft, body.cinema #cargoBar, body.cinema #topRight { top: calc(7vh + 8px); }
-  body.cinema #radarPanel { bottom: calc(7vh + 8px); }
 </style>
 </head>
 <body>
 <canvas id="game"></canvas>
 
-<div id="topLeft" class="panel">
-  <h1>STARLIGHT DRIFT</h1>
-  <div class="sub"><span id="hudTimer">T+00:00</span> · KESTREL SECTOR</div>
-</div>
-
-<div id="cargoBar">
-  <div class="pill"><span class="lbl">He-3</span><span class="num" id="he3Val">0/120</span></div>
-  <div class="pill amber"><span class="lbl">Titanium</span><span class="num" id="tiVal">0/60</span></div>
-  <div class="pill amber"><span class="lbl">Credits</span><span class="num" id="crVal">0</span></div>
-</div>
-
-<div id="topRight">
-  <div class="scoreRow"><span class="lbl">Score</span><span class="num" id="scoreVal">0</span><span class="lbl">Worlds</span><span class="num" id="worldsVal">0/6</span></div>
-  <div class="gaugeRow"><span class="lbl">Fuel</span><div class="segbar" id="fuelBar"></div><span class="num" id="fuelVal">100%</span></div>
-  <div class="gaugeRow"><span class="lbl">Hull</span><div class="segbar" id="hullBar"></div><span class="num" id="hullVal">100%</span></div>
-</div>
-
-<div id="logPanel" class="panel">
-  <span class="lbl">Discovery Log</span>
-  <div id="logList"></div>
-</div>
-
-<div id="missionPanel" class="panel">
-  <span class="lbl">Mission — Chart the Sector</span>
-  <div id="missionList"></div>
-  <div id="missionFoot"></div>
-</div>
-
-<div id="radarPanel" class="panel">
-  <span class="lbl">Sector Map</span>
-  <canvas id="radarCanvas" width="132" height="96" title="Open sector chart"></canvas>
-</div>
-
-<div id="hintStrip"><b>W</b> THRUST · <b>A/D</b> STEER · <b>S</b> BRAKE · <b>SHIFT</b> BOOST · <b>TAB</b> NAV · <b>M</b> CHART · <b>E</b> DOCK · <b>C</b> CINEMA</div>
-<div id="scanPill"></div>
-<div id="toast" class="toast"></div>
-
-<div id="chartOverlay">
-  <div class="chartBox">
-    <header><h2>SECTOR CHART</h2><span class="sub">KESTREL SECTOR · CLICK A WORLD TO SET NAV</span><button id="chartClose">CLOSE [M]</button></header>
-    <canvas id="chartCanvas" width="880" height="520"></canvas>
+<div id="hud" style="display:none">
+  <div id="topBar">
+    <div id="titleTag" class="panel">AETHER DRIFT · SSV LUMEN</div>
+    <div class="res panel"><span class="lbl">He-3 </span><b id="hudHe3">0 / 120</b></div>
+    <div class="res panel"><span class="lbl">TITANIUM </span><b id="hudTi">0 / 60</b></div>
+    <div class="res panel"><span class="lbl">CREDITS </span><b id="hudCr">40</b></div>
+    <div class="res panel"><span class="lbl">DATA </span><b id="hudData">0</b></div>
+    <div class="res panel"><span class="lbl">SCORE </span><b id="hudScore">0</b></div>
+    <div class="res panel"><span class="lbl">WORLDS </span><b id="hudWorlds">0 / 6</b></div>
+  </div>
+  <div id="mapBox" class="panel"><div class="cap">SECTOR MAP</div><canvas id="minimap" width="168" height="168"></canvas></div>
+  <button id="muteBtn">SOUND ON</button>
+  <div id="ordersBox" class="panel"><h3>ORDERS</h3><div id="orders"></div></div>
+  <div id="logBox" class="panel"><h3>DISCOVERY LOG</h3><div id="log"></div></div>
+  <div id="bars" class="panel">
+    <div class="barRow"><span>FUEL</span><div class="barTrack"><div id="fuelBar" class="barFill"></div></div><span class="num" id="hudFuel">100</span></div>
+    <div class="barRow"><span>HULL</span><div class="barTrack"><div id="hullBar" class="barFill"></div></div><span class="num" id="hudHull">100</span></div>
+    <div id="speedLine">SPEED <span id="hudSpeed">0 km/s</span> · WASD fly · SHIFT boost · E scan · F mine · J warp · SPACE dock</div>
+  </div>
+  <div id="prompt" style="display:none"></div>
+  <div id="danger" style="display:none"></div>
+  <div id="message" style="display:none"></div>
+  <div id="scanBar" class="panel"><div class="scanLabel"></div><div class="scanTrack"><div class="scanFill"></div></div></div>
+  <div id="waypoint"><span class="wpDiamond">◈</span><span id="wpLabel"></span></div>
+  <div id="joy"><div id="joyKnob"></div></div>
+  <div id="actions">
+    <button class="abtn" id="btnScan">SCAN</button>
+    <button class="abtn" id="btnMine">MINE</button>
+    <button class="abtn" id="btnBoost">BOOST</button>
+    <button class="abtn" id="btnWarp">WARP</button>
+    <button class="abtn" id="btnDock">DOCK</button>
   </div>
 </div>
 
-<div id="completeOverlay">
-  <div class="completeBox">
-    <h2>MISSION COMPLETE</h2>
-    <p>All six worlds charted. The charts are home.</p>
-    <div id="completeStats"></div>
-    <p class="again">The Kestrel sector is mapped — thanks to you, pilot.<br>Press R to fly again</p>
+<div id="dockPanel" class="panel">
+  <h3>HAVEN RING — SPACE STATION</h3>
+  <div class="cr" id="dockCredits">40 credits — 0 survey data</div>
+  <button id="sellBtn">SELL SURVEY DATA</button>
+  <div class="upg"><span>ION DRIVE Mk-II<small>+35% thrust — 120 cr</small></span><button data-upgrade="engine" data-label="BUY 120">BUY 120</button></div>
+  <div class="upg"><span>FUEL TANK +40<small>Max fuel 140 — 90 cr</small></span><button data-upgrade="tank" data-label="BUY 90">BUY 90</button></div>
+  <div class="upg"><span>LONG-RANGE RADAR<small>Scan range +60 — 100 cr</small></span><button data-upgrade="radar" data-label="BUY 100">BUY 100</button></div>
+  <div class="upg"><span>MINING LASER Mk-II<small>Mine 2x faster — 110 cr</small></span><button data-upgrade="laser" data-label="BUY 110">BUY 110</button></div>
+  <button id="closeDock">UNDOCK [SPACE]</button>
+</div>
+
+<div id="titleScreen" class="screen" style="display:flex">
+  <div class="card">
+    <h1>AETHER DRIFT</h1>
+    <h2>DEEP-SPACE SURVEY · SSV LUMEN</h2>
+    <p>Chart six unmapped worlds, mine Helium-3 and Titanium, dodge the gravity well of <b>The Maw</b>, and bring your survey home to <b>Haven Ring</b>.</p>
+    <div class="keys">WASD / ARROWS — fly &nbsp;·&nbsp; SHIFT — boost &nbsp;·&nbsp; E — orbital scan<br>F — mining laser &nbsp;·&nbsp; J — warp jump &nbsp;·&nbsp; SPACE — dock at station<br>Touch: left joystick to fly, buttons on the right to act</div>
+    <button class="bigBtn" id="startBtn">LAUNCH MISSION</button>
   </div>
 </div>
 
-<div id="failOverlay">
-  <div class="failBox">
-    <h2>HULL DESTROYED</h2>
-    <p>The LUMEN broke apart on the rocks of the Kestrel sector.<br>Steer clear of asteroids — and mind the fuel caches.</p>
-    <p class="again">Press R to fly again</p>
+<div id="overScreen" class="screen">
+  <div class="card">
+    <h1 style="color:#ff8a7a">HULL LOST</h1>
+    <h2>THE SURVEY ENDS IN THE DARK</h2>
+    <p>SSV Lumen broke apart. The charts you made survive in the beacon — fly again and finish the survey.</p>
+    <div id="overScore"></div>
+    <button class="bigBtn" id="retryBtn">FLY AGAIN</button>
   </div>
 </div>
 
-<div class="letterbox" id="letterboxTop"></div>
-<div class="letterbox" id="letterboxBottom"></div>
+<div id="winScreen" class="screen">
+  <div class="card">
+    <h1 style="color:#8affb0">SURVEY COMPLETE</h1>
+    <h2>ALL SIX WORLDS CHARTED · HAVEN RING</h2>
+    <p>Every world mapped, holds full of Helium-3 and Titanium. The Aether Drift survey is the finest in the sector.</p>
+    <div id="finalScore"></div>
+    <button class="bigBtn" id="againBtn">SURVEY AGAIN</button>
+  </div>
+</div>
 
-<script src="src/random.js"></script>
-<script src="src/data.js"></script>
-<script src="src/sky.js"></script>
-<script src="src/planets.js"></script>
-<script src="src/vessel.js"></script>
-<script src="src/field.js"></script>
-<script src="src/starmap.js"></script>
-<script src="src/cockpit.js"></script>
-<script src="src/game.js"></script>
+<script src="vendor/three.min.js"></script>
+<script type="module" src="src/main.js"></script>
 </body>
 </html>
