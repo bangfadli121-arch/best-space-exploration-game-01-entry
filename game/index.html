@@ -11,7 +11,6 @@
     --amber: #ffb36b;
     --green: #5fff8a;
     --red: #ff6b6b;
-    --magenta: #ff7fe0;
     --glass: rgba(8, 16, 34, 0.66);
     --hair: rgba(113, 228, 255, 0.24);
     --txt: #cfe6ff;
@@ -110,9 +109,9 @@
   #chartClose:hover { border-color: var(--cyan); color: var(--cyan); }
   #chartCanvas { width: 100%; height: auto; display: block; background: #070d20; }
 
-  /* Mission complete overlay */
-  #completeOverlay { position: fixed; inset: 0; z-index: 30; display: none; align-items: center; justify-content: center; background: rgba(3, 6, 16, 0.55); }
-  #completeOverlay.visible { display: flex; }
+  /* Mission complete / failed overlays */
+  #completeOverlay, #failOverlay { position: fixed; inset: 0; z-index: 30; display: none; align-items: center; justify-content: center; background: rgba(3, 6, 16, 0.55); }
+  #completeOverlay.visible, #failOverlay.visible { display: flex; }
   .completeBox { width: 560px; max-width: 92vw; text-align: center; background: rgba(7, 13, 32, 0.94); border: 1px solid rgba(255, 217, 160, 0.55); padding: 30px 34px 24px; box-shadow: 0 0 60px rgba(255, 179, 107, 0.15); }
   .completeBox h2 { font-size: 30px; letter-spacing: 0.18em; color: #ffd9a0; text-shadow: 0 0 18px rgba(255, 179, 107, 0.6); }
   .completeBox p { font-size: 12px; color: var(--dim); margin: 10px 0 18px; letter-spacing: 0.04em; }
@@ -121,6 +120,10 @@
   #completeStats span { color: var(--dim); }
   #completeStats b { color: #ffd9a0; }
   .completeBox .again { margin-top: 18px; font-size: 12px; letter-spacing: 0.1em; color: var(--amber); }
+  .failBox { width: 520px; max-width: 92vw; text-align: center; background: rgba(20, 8, 12, 0.94); border: 1px solid rgba(255, 107, 107, 0.55); padding: 30px 34px 24px; box-shadow: 0 0 60px rgba(255, 107, 107, 0.15); }
+  .failBox h2 { font-size: 28px; letter-spacing: 0.18em; color: #ff9a9a; text-shadow: 0 0 18px rgba(255, 107, 107, 0.6); }
+  .failBox p { font-size: 12px; color: var(--dim); margin: 10px 0 18px; letter-spacing: 0.04em; }
+  .failBox .again { margin-top: 18px; font-size: 12px; letter-spacing: 0.1em; color: var(--red); }
 
   /* Cinema mode: letterbox + no chrome over the frame */
   .letterbox { position: fixed; left: 0; right: 0; height: 0; background: #000; z-index: 15; transition: height 0.4s ease; }
@@ -189,16 +192,25 @@
   </div>
 </div>
 
+<div id="failOverlay">
+  <div class="failBox">
+    <h2>HULL DESTROYED</h2>
+    <p>The LUMEN broke apart on the rocks of the Kestrel sector.<br>Steer clear of asteroids — and mind the fuel caches.</p>
+    <p class="again">Press R to fly again</p>
+  </div>
+</div>
+
 <div class="letterbox" id="letterboxTop"></div>
 <div class="letterbox" id="letterboxBottom"></div>
 
-<script src="src/rng.js"></script>
-<script src="src/config.js"></script>
-<script src="src/render/space.js"></script>
-<script src="src/render/planets.js"></script>
-<script src="src/render/ship.js"></script>
-<script src="src/render/chart.js"></script>
-<script src="src/ui/hud.js"></script>
-<script src="src/main.js"></script>
+<script src="src/random.js"></script>
+<script src="src/data.js"></script>
+<script src="src/sky.js"></script>
+<script src="src/planets.js"></script>
+<script src="src/vessel.js"></script>
+<script src="src/field.js"></script>
+<script src="src/starmap.js"></script>
+<script src="src/cockpit.js"></script>
+<script src="src/game.js"></script>
 </body>
 </html>
