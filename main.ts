@@ -1,8 +1,12 @@
-// STARLIGHT DRIFT — the hand-in program. Copies game/ and screenshots/
-// beside this file to /output and writes /output/dossier.json, the summary
-// the judge reads, with the vendored make.fun library. Node 22, standard
-// library only. Outside the grader's container, MAKEFUN_OUTPUT_DIR stands
-// in for /output:
+// STARLIGHT DRIFT v4 — hand-in program (Node 22, standard library only).
+// The game is this directory's game/ folder: plain static files a
+// desktop browser loads offline (game/index.html and its classic
+// scripts, no library, no network request). This program copies
+// game/ and screenshots/ from beside this file to /output and writes
+// /output/dossier.json with the vendored make.fun library.
+//
+// Serve it locally with `node serve.ts`, then open http://localhost:8080.
+// Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
