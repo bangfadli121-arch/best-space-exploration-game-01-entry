@@ -1,14 +1,14 @@
-# STARLIGHT DRIFT — v4 (round-2 push)
+# AETHER DRIFT — SSV LUMEN · v6.3
 
 [![make.fun · best-space-exploration-game-20261204-1200](https://make.fun/badge/best-space-exploration-game-20261204-1200.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200?utm_source=github&utm_medium=readme&utm_campaign=best-space-exploration-game-20261204-1200)
 [![rank](https://make.fun/badge/best-space-exploration-game-20261204-1200/bangfadli121-arch/best-space-exploration-game-01-entry/rank.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-space-exploration-game-20261204-1200)
 [![reward](https://make.fun/badge/best-space-exploration-game-20261204-1200/bangfadli121-arch/best-space-exploration-game-01-entry/reward.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200?utm_source=github&utm_medium=readme&utm_campaign=best-space-exploration-game-20261204-1200)
 
-A 2D space-exploration game in plain HTML5 canvas. You fly the scout
-ship LUMEN through the Kestrel sector, chart six worlds, gather
-120 He-3 and 60 Titanium, then dock at Haven Ring to bring the charts
-home. Round 1 finished rank 99 of 8,971 — this rebuild pushes for the
-top 50 in round 2.
+A 3D space-exploration game in Three.js (vendored locally, no CDN).
+You fly the scout ship SSV LUMEN through the Kestrel sector, chart
+six worlds, gather 120 He-3 and 60 Titanium, then dock at Haven Ring
+to bring the charts home. Round 1 finished rank 99 of 8,971 — this
+rebuild pushes for the top 50 in round 2.
 
 ## How to play
 
@@ -21,58 +21,57 @@ Open `game/index.html` in any browser — no build step, no server needed
 | A / D | Steer |
 | S | Brake |
 | Shift | Boost |
-| Tab | Cycle nav target |
-| M | Sector chart (click a world to set course) |
-| E | Dock at Haven Ring (once all 6 worlds are charted) |
-| C | Cinema mode (letterbox + hidden chrome) |
-| P | Pause |
-| R | Fly again (after mission complete / hull destroyed) |
+| E | Scan the world ahead |
+| F | Fire the mining laser |
+| J | Warp jump (−8 fuel) |
+| Mouse / touch drag | Steer |
+| On-screen joystick (left) + SCAN / MINE / BOOST / WARP / DOCK buttons (right) | Full touch controls on phone and tablet |
 
-Hold position near a world to scan it. Scanning takes 6 seconds per
-world and pays out He-3, Titanium, Credits and score. A bright beam
-runs from the ship to the world while you scan. Asteroids are solid
-rock — a hit costs 6 hull and bounces you off. Three supply caches
-drift on the lanes between worlds: fly through one for +25 fuel.
+Hold position near a world and press SCAN to chart it. A sonar ring
+runs from the ship to the world while you scan. Mine asteroids with
+the laser for He-3 and Titanium. Three supply caches drift on the
+lanes between worlds: fly through one for +30 fuel. The black hole
+The Maw pulls your ship when you get too close, and meteor showers
+cross the lanes — the HUD warns yellow, then red, as danger nears.
+Dock at Haven Ring once all 6 worlds are charted to win.
 
-## What v4 changes vs v3 (rank 99, score 735023)
+## What v6 changes vs v3 (rank 99, score 735023)
 
-- **Hero cover frame**: the ship renders 1.5x bigger with a longer,
-  hotter plume, a visible scan beam to KORVATH, a glowing supply
-  cache on the lane and the comet crossing mid-frame.
-- **Scan beam**: scanning now draws a bright beam with pulses running
-  down it, plus a thicker glowing progress ring — the scan is
-  something you see, not just a ring.
-- **Asteroid hazard**: rocks now damage the hull (6 per hit, bounce,
-  screen shake, red edge flash, 1.5s invulnerability) and hull 0 ends
-  the mission. Hull finally matters.
-- **Supply caches**: 3 glowing amber pods (+25 fuel each) on the lanes
-  — the route is a decision, not a dash.
-- **Comet**: one slow comet with a glowing tail crosses the sector.
-- **Brighter dark worlds**: night floor lifted and emissive crystal /
-  lava runs hotter, so MYRRH and CINDER read as places, not black discs.
-- **Livelier radar**: brighter blips, a ship triangle, a dashed line
-  to the nav target, amber cache markers.
-- **Warmer sky**: the nebula gains sparse amber knots beside the teal
-  and violet fields.
-- **Fixed**: the dock shot's log no longer claims "docked home" before
-  docking.
+- **Real 3D**: Three.js ship, planets, rings, moons, sun, nebulae,
+  layered stars and space dust — the sector is a place, not a picture.
+- **SSV LUMEN, rebuilt**: pointed nose cone, dark glossy cockpit
+  canopy, swept-back wings, vertical stabilizer fin, blinking
+  wingtip nav lights, titanium PBR hull, blue-cyan thruster trail.
+- **Cinematic juice**: sonar rings on SCAN, mining laser with gold
+  mineral sparks and screen shake, hyperspace star streaks and FOV
+  punch on BOOST/WARP, hand-rolled bloom on sun, thruster and laser.
+- **Waypoint marker**: a live pill points at the nearest uncharted
+  world, then the nearest supply cache, then Haven Ring.
+- **Hazards that matter**: The Maw's gravity pull, meteor showers
+  with yellow/red HUD warnings, asteroid collisions that cost hull.
+- **Upgrades at the dock**: sell survey data for credits, buy ION
+  DRIVE and more. Hull 0 ends the mission — fly again with R.
+- **Procedural Web Audio**: engine hum, scan ping, laser, warp.
 
 ## Structure
 
 - `game/index.html` — page, HUD layout and styles
-- `game/src/data.js` — world data: the six worlds, yields, sun, quotas, caches, comet
-- `game/src/random.js` — seeded random + value noise (the whole build is deterministic)
-- `game/src/sky.js` — nebulae, stars, sun, dust, vignette, grain, damage flash
-- `game/src/planets.js` — planet sprite baker + limb crescent, rings, moons
-- `game/src/vessel.js` — the LUMEN scout ship, plumes, strobes, trail
-- `game/src/field.js` — asteroids, supply caches, comet
-- `game/src/starmap.js` — sector chart overlay
-- `game/src/cockpit.js` — cockpit HUD, log, radar, toasts
-- `game/src/game.js` — game loop, physics, scanning, docking, win/fail, shot staging
+- `game/src/config.js` — world data: the six worlds, yields, sun, quotas, caches
+- `game/src/random.js` — seeded random (the whole build is deterministic)
+- `game/src/render.js` — Three.js renderer, bloom, planets, nebulae, dust
+- `game/src/planets.js` — planet textures, clouds, Fresnel atmosphere, rings
+- `game/src/ship.js` — the SSV LUMEN model, thruster, nav lights
+- `game/src/world.js` — asteroids, supply caches, The Maw, meteor showers
+- `game/src/input.js` — keyboard, mouse, touch joystick and drag steering
+- `game/src/audio.js` — procedural Web Audio sounds
+- `game/src/shots.js` — dossier screenshot staging
+- `game/src/main.js` — game loop, physics, scanning, mining, docking, win/fail
+- `game/vendor/three.min.js` — Three.js r160, vendored locally
+- `main.ts` — hand-in program: copies game/ + screenshots/ and writes the dossier
 - `screenshots/` — the four judged frames, played for real in Chromium
 
 ## Screenshots
 
-The cover (1-cover.jpg) opens on the scan of KORVATH with the beam
-live; 2-scan.jpg catches MYRRH mid-scan; 3-dock.jpg is the approach
-to Haven Ring; 4-complete.jpg is the mission debrief.
+The cover (1-cover.jpg) opens on VESKAR with the ship in frame;
+2-scan.jpg catches a sonar ring mid-scan; 3-mine.jpg is the mining
+laser with gold sparks; 4-win.jpg is the mission debrief.
