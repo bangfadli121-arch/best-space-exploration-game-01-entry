@@ -1,327 +1,320 @@
-// World rules: pure game state, no rendering. Ship physics, scanning, mining,
-// warp, black-hole pull, caches, station trade and the win/fail conditions.
-// step(dt, input, audio) advances one frame; every event is also written to the log.
-import { SHIP, ECONOMY, WORLDS, STATION, BLACKHOLE, CACHES, ASTEROID_COUNT, TARGET_HE3, TARGET_TI, UPGRADES, SHIP_NAME, WORLD_COUNT } from './config.js';
-import { makeRng, range } from './random.js';
+// world.js — one job: game state and mechanics. Fly, scan, mine, warp,
+// fuel/hull, asteroids, supply caches, discovery log, win and game over.
+// Pure logic: no drawing here (rendering lives in planet/ship/hud).
+import { W, H, WORLDS, TUNE, SHIP_HOME, LOG_FLAVOUR, HERO } from './config.js';
+import { makeRng } from './rng.js';
 
-export const SCREEN_TITLE = 'title';
-export const SCREEN_PLAY = 'play';
-export const SCREEN_OVER = 'over';
-export const SCREEN_WIN = 'win';
+export function worldById(id) {
+  return WORLDS.find((w) => w.id === id);
+}
 
-export function createWorld(seed) {
-  const rng = makeRng(seed || 1);
-  const state = {
-    seed: seed || 1, screen: SCREEN_TITLE, time: 0,
-    ship: { x: 46, z: 60, heading: -0.6, vx: 0, vz: 0, speed: 0, fuel: 100, fuelMax: 100, hull: 100 },
-    he3: 0, ti: 0, credits: 40, data: 0, score: 0,
-    worlds: WORLDS.map((w) => ({ ...w, charted: false, scanP: 0, scanned: false })),
-    asteroids: [], caches: CACHES.map((c) => ({ ...c, taken: false })),
-    upgrades: { engine: false, tank: false, radar: false, laser: false },
-    scanTarget: null, mineTarget: null, scanActive: false, mineActive: false,
-    nearStation: false, dockOpen: false, warpCooldown: 0, shake: 0, invuln: 0,
-    boosting: false, message: '', messageT: 0, log: [], flash: '',
-    chartedCount: 0, mined: 0, warps: 0,
-    // meteor shower: fast rocks streaking across the ship's path (own RNG so
-    // the shower stays deterministic per seed); danger is the HUD warning
-    // level the renderer shows before a hazard actually hits.
-    meteors: [], meteorTimer: 3, meteorRng: makeRng((seed || 1) * 31 + 7),
-    danger: { level: 'none', text: '' },
+export function createState(seed) {
+  const rng = makeRng(seed);
+  return {
+    seed,
+    phase: 'title', // title | play | win | over
+    time: 0,
+    score: 0,
+    he3: 0,
+    ti: 0,
+    credits: 0,
+    fuel: TUNE.startFuel,
+    hull: TUNE.startHull,
+    charted: 0,
+    view: 'korvath',
+    ship: { x: SHIP_HOME.x, y: SHIP_HOME.y, vx: 0, vy: 0, angle: -2.9 },
+    scan: null, // {target, pct}
+    mine: null, // {target, pct}
+    warp: null, // {to, t}
+    log: [{ text: 'SSV LUMEN launched from Haven Ring', gain: '' }],
+    mission: WORLDS.map((w) => ({
+      id: w.id,
+      name: w.name,
+      status: w.id === 'haven' ? 'locked' : 'todo',
+      reward: w.id === 'haven' ? 'locked' : `+${w.he3} He-3 · +${w.ti} Ti`,
+    })),
+    asteroids: spawnAsteroids(rng),
+    caches: [
+      { x: 1050, y: 180, taken: false },
+      { x: 240, y: 420, taken: false },
+      { x: 1150, y: 60, taken: false },
+    ],
+    floaters: [], // {x, y, text, t}
+    banner: 'SURVEY THE SECTOR — CHART 6 WORLDS',
+    flash: 0, // red damage flash 0..1
+    frozen: false, // screenshot mode: no time advance
+    winTally: null,
+    rng,
   };
-  for (let i = 0; i < ASTEROID_COUNT; i++) {
-    let x = 0, z = 0, ok = false;
-    while (!ok) {
-      x = range(rng, -380, 380); z = range(rng, -380, 380);
-      ok = Math.hypot(x, z) > 60 && !WORLDS.some((w) => Math.hypot(x - w.x, z - w.z) < w.size + 26)
-        && Math.hypot(x - BLACKHOLE.x, z - BLACKHOLE.z) > 60;
-    }
-    state.asteroids.push({ x, z, r: range(rng, 3, 7), rich: rng() < 0.3, hp: 1, spin: range(rng, -0.6, 0.6), seed: rng() });
-  }
-  return state;
 }
 
-export function addLog(state, text) {
-  state.log.unshift({ t: state.time, text });
-  if (state.log.length > 7) state.log.pop();
+function spawnAsteroids(rng) {
+  return [0, 1, 2].map(() => ({
+    x: 150 + rng() * (W - 300),
+    y: 60 + rng() * (H - 140),
+    vx: (rng() - 0.5) * 26,
+    vy: (rng() - 0.5) * 18,
+    r: 7 + rng() * 8,
+    rot: rng() * Math.PI * 2,
+  }));
 }
 
-export function say(state, text, dur) {
-  state.message = text; state.messageT = dur || 3;
+export function dist(ax, ay, bx, by) {
+  return Math.hypot(ax - bx, ay - by);
 }
 
-export function nearestWorld(state) {
-  let best = null, bd = Infinity;
-  for (const w of state.worlds) {
-    const d = Math.hypot(state.ship.x - w.x, state.ship.z - w.z) - w.size;
-    if (d < bd) { bd = d; best = w; }
-  }
-  return { world: best, dist: bd };
+function addLog(state, text, gain = '') {
+  state.log.push({ text, gain });
+  if (state.log.length > 6) state.log.shift();
 }
 
-export function nearestAsteroid(state) {
-  let best = null, bd = Infinity;
-  for (const a of state.asteroids) {
-    if (a.hp <= 0) continue;
-    const d = Math.hypot(state.ship.x - a.x, state.ship.z - a.z);
-    if (d < bd) { bd = d; best = a; }
-  }
-  return { rock: best, dist: bd };
-}
-
-function thrustPower(state) { return state.upgrades.engine ? 1.35 : 1; }
-function scanRange(state) { return ECONOMY.scanRange + (state.upgrades.radar ? 60 : 0); }
-function mineRate(state) { return state.upgrades.laser ? 2 : 1; }
-
-export function tryWarp(state, audio) {
-  if (state.warpCooldown > 0 || state.ship.fuel < ECONOMY.warpFuel || state.screen !== SCREEN_PLAY) return false;
-  const target = state.worlds.find((w) => !w.charted);
-  if (!target) return false;
-  const a = Math.atan2(-(target.z - state.ship.z), target.x - state.ship.x);
-  state.ship.x = target.x - Math.cos(a) * (target.size + 70);
-  state.ship.z = target.z + Math.sin(a) * (target.size + 70);
-  state.ship.heading = Math.atan2(-(target.z - state.ship.z), target.x - state.ship.x);
-  state.ship.vx = 0; state.ship.vz = 0;
-  state.ship.fuel -= ECONOMY.warpFuel;
-  state.warpCooldown = 6; state.warps += 1;
-  state.flash = 'warp';
-  addLog(state, `Warp jump to ${target.name} sector (-${ECONOMY.warpFuel} fuel)`);
-  say(state, `WARP JUMP — ${target.name} sector`, 2.5);
-  if (audio) audio.warp();
-  return true;
-}
-
-export function tryDock(state, audio) {
-  const d = Math.hypot(state.ship.x - STATION.x, state.ship.z - STATION.z);
-  if (d > ECONOMY.dockRange) return false;
-  state.dockOpen = !state.dockOpen;
-  if (state.dockOpen && audio) audio.dock();
-  return true;
-}
-
-export function sellData(state, audio) {
-  if (state.data <= 0) return false;
-  const gain = state.data * ECONOMY.dataValue;
-  state.credits += gain;
-  addLog(state, `Sold ${state.data} survey data for ${gain} credits`);
-  state.data = 0;
-  if (audio) audio.chime();
-  return true;
-}
-
-export function buyUpgrade(state, id, audio) {
-  const up = UPGRADES.find((u) => u.id === id);
-  if (!up || state.upgrades[id] || state.credits < up.cost) return false;
-  state.credits -= up.cost; state.upgrades[id] = true;
-  if (id === 'tank') { state.ship.fuelMax = 140; state.ship.fuel = Math.min(state.ship.fuel + 40, 140); }
-  addLog(state, `Installed ${up.name} (-${up.cost} cr)`);
-  say(state, `${up.name} INSTALLED`, 2.5);
-  if (audio) audio.chime();
-  return true;
-}
-
-export function resetWorld(state) {
-  const fresh = createWorld(state.seed);
-  Object.keys(fresh).forEach((k) => { state[k] = fresh[k]; });
-  state.screen = SCREEN_PLAY;
-  addLog(state, `${SHIP_NAME} launched from Haven Ring`);
-  addLog(state, 'Orders: chart 6 worlds, gather He-3 120 + Ti 60, dock home');
-}
-
-export function damageHull(state, amount, cause, audio, bypassInvuln) {
-  if (state.screen !== SCREEN_PLAY) return;
-  if (state.invuln > 0 && !bypassInvuln) return;
-  state.ship.hull = Math.max(0, state.ship.hull - amount);
-  state.shake = Math.min(1, state.shake + 0.5);
-  if (!bypassInvuln) state.invuln = 0.8;
-  if (audio) audio.hit();
-  say(state, `HULL HIT — ${cause} (-${amount})`, 2);
-  if (state.ship.hull <= 0) {
-    state.screen = SCREEN_OVER;
-    addLog(state, 'Hull breached — SSV Lumen lost');
-    if (audio) audio.fail();
+function chartWorld(state, id) {
+  const w = worldById(id);
+  const m = state.mission.find((mm) => mm.id === id);
+  m.status = 'done';
+  state.charted += 1;
+  state.he3 = Math.min(TUNE.maxHe3, state.he3 + w.he3);
+  state.ti = Math.min(TUNE.maxTi, state.ti + w.ti);
+  state.credits += w.credits;
+  state.score += w.score;
+  state.fuel = Math.min(100, state.fuel + 15);
+  addLog(state, LOG_FLAVOUR[id], `+${w.he3} He-3 · +${w.credits} Credits`);
+  if (state.charted === 5) {
+    const haven = state.mission.find((mm) => mm.id === 'haven');
+    haven.status = 'todo';
+    haven.reward = 'dock to win';
+    addLog(state, 'HAVEN RING unlocked — dock to complete the sector', '');
   }
 }
 
-// Meteor shower: spawn n fast rocks on a ring around the ship, aimed at
-// points near its path so they streak across the screen (not homing in).
-export function spawnMeteorShower(state, n) {
-  const rng = state.meteorRng;
-  for (let i = 0; i < n; i++) {
-    const a = rng() * Math.PI * 2;
-    const r = 170 + rng() * 60;
-    const x = state.ship.x + Math.cos(a) * r, z = state.ship.z + Math.sin(a) * r;
-    const tx = state.ship.x + (rng() - 0.5) * 90, tz = state.ship.z + (rng() - 0.5) * 90;
-    const d = Math.hypot(tx - x, tz - z) || 1;
-    const sp = 55 + rng() * 30;
-    state.meteors.push({ x, z, vx: (tx - x) / d * sp, vz: (tz - z) / d * sp, r: 2.5 + rng() * 1.5, life: 6 + rng() * 2 });
-  }
+function nextWarpTarget(state) {
+  const uncharted = state.mission.filter((m) => m.status === 'todo' && m.id !== 'haven');
+  if (uncharted.length) return uncharted[0].id;
+  const haven = state.mission.find((m) => m.id === 'haven');
+  if (haven.status === 'todo') return 'haven';
+  return 'korvath';
 }
 
-// One fixed step. Returns nothing; the renderer reads state directly.
-export function stepWorld(state, dt, input, audio) {
-  if (state.screen !== SCREEN_PLAY) return;
-  dt = Math.min(dt, 0.05);
+// One fixed-step update. input = {thrust, left, right, brake, boost, scan,
+// mine, warp, dock} as booleans (edge-triggered actions handled by caller).
+export function update(state, dt, input, sfx) {
+  if (state.phase !== 'play' || state.frozen) return;
   state.time += dt;
-  if (state.messageT > 0) state.messageT -= dt;
-  if (state.invuln > 0) state.invuln -= dt;
-  if (state.warpCooldown > 0) state.warpCooldown -= dt;
-  if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 1.4);
   const s = state.ship;
-
-  // --- steering & thrust (deterministic order: turn, thrust, drag, integrate)
-  s.heading += input.turn * SHIP.turn * dt;
-  const boosting = input.boost && s.fuel > 0 && input.thrust > 0;
-  state.boosting = boosting;
-  const acc = (boosting ? SHIP.boostAccel : SHIP.accel) * thrustPower(state);
-  const fx = Math.cos(s.heading), fz = -Math.sin(s.heading);
-  if (input.thrust !== 0 && s.fuel > 0) {
-    s.vx += fx * acc * input.thrust * dt;
-    s.vz += fz * acc * input.thrust * dt;
-    s.fuel = Math.max(0, s.fuel - (boosting ? ECONOMY.boostFuel : ECONOMY.thrustFuel) * dt * Math.abs(input.thrust));
-    if (boosting) state.shake = Math.min(1, state.shake + dt * 0.35);
+  // Steering + thrust.
+  if (input.left) s.angle -= 3.4 * dt;
+  if (input.right) s.angle += 3.4 * dt;
+  const boosting = input.boost && state.fuel > 0;
+  if (input.thrust && state.fuel > 0) {
+    const a = TUNE.thrust * (boosting ? TUNE.boostMult : 1);
+    s.vx += Math.cos(s.angle) * a * dt;
+    s.vy += Math.sin(s.angle) * a * dt;
+    state.fuel = Math.max(0, state.fuel - (boosting ? TUNE.fuelBoost : TUNE.fuelThrust) * dt);
   }
-  // mouse thrust: steer toward the cursor point on the plane
-  if (input.mouseThrust && input.mouseWorld) {
-    const want = Math.atan2(-(input.mouseWorld.z - s.z), input.mouseWorld.x - s.x);
-    let dh = want - s.heading;
-    while (dh > Math.PI) dh -= Math.PI * 2;
-    while (dh < -Math.PI) dh += Math.PI * 2;
-    s.heading += Math.max(-SHIP.turn * dt, Math.min(SHIP.turn * dt, dh));
-    s.vx += fx * acc * dt; s.vz += fz * acc * dt;
-    s.fuel = Math.max(0, s.fuel - ECONOMY.thrustFuel * dt);
+  if (input.brake) {
+    s.vx *= Math.max(0, 1 - TUNE.brake * dt);
+    s.vy *= Math.max(0, 1 - TUNE.brake * dt);
   }
-  const drag = Math.exp(-SHIP.drag * dt);
-  s.vx *= drag; s.vz *= drag;
-  const cap = boosting ? SHIP.boostSpeed : SHIP.maxSpeed;
-  const sp = Math.hypot(s.vx, s.vz);
-  if (sp > cap) { s.vx *= cap / sp; s.vz *= cap / sp; }
-  s.x += s.vx * dt; s.z += s.vz * dt;
-  s.speed = Math.hypot(s.vx, s.vz);
-  // soft boundary
-  const rr = Math.hypot(s.x, s.z);
-  if (rr > 460) { s.x *= 460 / rr; s.z *= 460 / rr; s.vx *= -0.2; s.vz *= -0.2; say(state, 'EDGE OF CHARTED SPACE — turn back', 2); }
-
-  // --- black hole pull (telegraphed hazard)
-  const bhD = Math.hypot(s.x - BLACKHOLE.x, s.z - BLACKHOLE.z);
-  if (bhD < BLACKHOLE.pullRadius) {
-    const pull = BLACKHOLE.pull * (1 - bhD / BLACKHOLE.pullRadius);
-    s.vx += ((BLACKHOLE.x - s.x) / bhD) * pull * dt;
-    s.vz += ((BLACKHOLE.z - s.z) / bhD) * pull * dt;
-    if (bhD < BLACKHOLE.radius + 26) say(state, 'WARNING — GRAVITY WELL: THE MAW', 1.2);
-    if (bhD < BLACKHOLE.radius + 8) damageHull(state, 12 * dt * 10, 'THE MAW', audio, true);
+  s.vx *= Math.max(0, 1 - TUNE.drag * dt);
+  s.vy *= Math.max(0, 1 - TUNE.drag * dt);
+  const sp = Math.hypot(s.vx, s.vy);
+  if (sp > TUNE.maxSpeed) {
+    s.vx = (s.vx / sp) * TUNE.maxSpeed;
+    s.vy = (s.vy / sp) * TUNE.maxSpeed;
   }
-
-  // --- meteor shower: spawn on a timer, streak, collide like asteroids
-  state.meteorTimer -= dt;
-  if (state.meteorTimer <= 0) {
-    state.meteorTimer = 6 + state.meteorRng() * 4;
-    spawnMeteorShower(state, 2 + Math.floor(state.meteorRng() * 2));
-  }
-  for (const m of state.meteors) {
-    if (m.life <= 0) continue;
-    m.x += m.vx * dt; m.z += m.vz * dt; m.life -= dt;
-    const d = Math.hypot(s.x - m.x, s.z - m.z);
-    if (d < m.r + SHIP.radius) {
-      damageHull(state, 8, 'meteor strike', audio);
-      const nx = (s.x - m.x) / (d || 1), nz = (s.z - m.z) / (d || 1);
-      s.vx = nx * 30; s.vz = nz * 30;
-      m.life = 0;
-    }
-  }
-  state.meteors = state.meteors.filter((m) => m.life > 0);
-
-  // --- hazard warning (HUD pill): yellow while approaching danger, red when
-  // it is about to hit — always BEFORE the pull / impact, cleared on retreat
+  s.x += s.vx * dt;
+  s.y += s.vy * dt;
+  // Soft walls.
+  if (s.x < 20) { s.x = 20; s.vx = Math.abs(s.vx) * 0.5; }
+  if (s.x > W - 20) { s.x = W - 20; s.vx = -Math.abs(s.vx) * 0.5; }
+  if (s.y < 56) { s.y = 56; s.vy = Math.abs(s.vy) * 0.5; }
+  if (s.y > H - 30) { s.y = H - 30; s.vy = -Math.abs(s.vy) * 0.5; }
+  // The world body is solid: bounce off the disk edge instead of flying
+  // through the hero planet. (Scan/mine happen in a ring just outside it.)
   {
-    let nm = Infinity;
-    for (const m of state.meteors) { const d = Math.hypot(s.x - m.x, s.z - m.z); if (d < nm) nm = d; }
-    if (bhD < BLACKHOLE.radius + 26) state.danger = { level: 'danger', text: 'DANGER — GRAVITY WELL: THE MAW' };
-    else if (nm < 40) state.danger = { level: 'danger', text: 'DANGER — METEOR IMPACT IMMINENT' };
-    else if (bhD < BLACKHOLE.pullRadius) state.danger = { level: 'caution', text: 'WARNING — GRAVITY WELL: THE MAW' };
-    else if (nm < 90) state.danger = { level: 'caution', text: 'WARNING — METEOR SHOWER INBOUND' };
-    else state.danger = { level: 'none', text: '' };
+    const vc0 = worldById(state.view).view;
+    const dx = s.x - vc0.cx;
+    const dy = s.y - vc0.cy;
+    const d0 = Math.hypot(dx, dy) || 1;
+    const minD = vc0.r + 16;
+    if (d0 < minD) {
+      const nx = dx / d0;
+      const ny = dy / d0;
+      s.x = vc0.cx + nx * minD;
+      s.y = vc0.cy + ny * minD;
+      const vn = s.vx * nx + s.vy * ny;
+      if (vn < 0) {
+        s.vx -= 1.5 * vn * nx;
+        s.vy -= 1.5 * vn * ny;
+      }
+    }
+  }
+  state.fuel = Math.max(0, state.fuel - TUNE.fuelIdle * dt);
+
+  const viewWorld = worldById(state.view);
+  const vc = viewWorld.view;
+  const dView = dist(s.x, s.y, vc.cx, vc.cy);
+
+  // Warp sequence.
+  if (state.warp) {
+    state.warp.t += dt;
+    if (state.warp.t >= TUNE.warpTime) {
+      const to = state.warp.to;
+      state.view = to;
+      state.warp = null;
+      const wv = worldById(to).view;
+      // Arrive just outside the new world's disk, facing it.
+      const arriveAngle = -0.4;
+      const arriveD = wv.r + 70;
+      state.ship.x = wv.cx + Math.cos(arriveAngle) * arriveD;
+      state.ship.y = wv.cy + Math.sin(arriveAngle) * arriveD;
+      state.ship.vx = 0;
+      state.ship.vy = 0;
+      state.ship.angle = Math.atan2(wv.cy - state.ship.y, wv.cx - state.ship.x);
+      state.banner = `ARRIVED — ${worldById(to).name}`;
+      if (sfx) sfx.arrive();
+    }
+    return;
   }
 
-  // --- asteroids: spin, collide, mine
+  // Scan: E near an uncharted world in the current view. The scan ring sits
+  // just outside the disk edge (the ship can never enter the disk itself).
+  if (input.scan && !state.scan && !state.mine) {
+    const m = state.mission.find((mm) => mm.id === state.view);
+    if (m && m.status === 'todo' && dView < vc.r + TUNE.scanReach) {
+      state.scan = { target: state.view, pct: 0, active: true };
+      state.banner = `SCANNING ${viewWorld.name}`;
+      if (sfx) sfx.scanStart();
+    }
+  }
+  if (state.scan) {
+    if (dView > vc.r + TUNE.scanReach + 80) {
+      state.banner = 'SCAN PAUSED — RETURN TO RANGE';
+    } else {
+      state.scan.pct += (dt / TUNE.scanTime) * 100;
+      if (state.scan.pct >= 100) {
+        const id = state.scan.target;
+        state.scan = null;
+        chartWorld(state, id);
+        state.banner = `${viewWorld.name} CHARTED`;
+        if (sfx) sfx.chart();
+      }
+    }
+  }
+
+  // Mine: F near a charted world.
+  if (input.mine && !state.mine && !state.scan) {
+    const m = state.mission.find((mm) => mm.id === state.view);
+    if (m && m.status === 'done' && dView < vc.r + TUNE.mineReach && state.view !== 'haven') {
+      state.mine = { target: state.view, pct: 0 };
+      state.banner = 'MINING HE-3 VEIN — YIELD 6/CYCLE';
+    }
+  }
+  if (state.mine) {
+    if (dView > vc.r + TUNE.mineReach + 80) {
+      state.mine = null;
+      state.banner = 'MINING STOPPED — OUT OF RANGE';
+    } else {
+      state.mine.pct += (dt / TUNE.mineTime) * 100;
+      if (state.mine.pct >= 100) {
+        state.mine.pct = 0;
+        state.he3 = Math.min(TUNE.maxHe3, state.he3 + TUNE.mineHe3);
+        state.hull = Math.max(0, state.hull - TUNE.mineHull);
+        state.score += 5;
+        state.floaters.push({ x: s.x + 30, y: s.y - 30, text: `+${TUNE.mineHe3} HE-3`, t: 0 });
+        if (sfx) sfx.mine();
+      }
+    }
+  }
+
+  // Warp: J to the next uncharted world (or Haven when unlocked).
+  if (input.warp && state.fuel >= TUNE.fuelWarp) {
+    const to = nextWarpTarget(state);
+    if (to !== state.view) {
+      state.warp = { to, t: 0 };
+      state.fuel -= TUNE.fuelWarp;
+      state.scan = null;
+      state.mine = null;
+      state.banner = `WARPING TO ${worldById(to).name} — ETA 2 SEC`;
+      if (sfx) sfx.warp();
+    }
+  }
+
+  // Dock: E near Haven when unlocked wins the game.
+  if (input.scan && state.view === 'haven') {
+    const haven = state.mission.find((mm) => mm.id === 'haven');
+    if (haven.status === 'todo' && dView < 220) {
+      state.phase = 'win';
+      state.winTally = {
+        base: state.score,
+        bonus: TUNE.winBonus,
+        fuelBonus: Math.round(state.fuel * 2),
+      };
+      state.score += TUNE.winBonus + Math.round(state.fuel * 2);
+      state.mission.find((mm) => mm.id === 'haven').status = 'done';
+      state.charted = 6;
+      addLog(state, LOG_FLAVOUR.haven, '');
+      if (sfx) sfx.win();
+      return;
+    }
+  }
+
+  // Asteroids drift + collide.
   for (const a of state.asteroids) {
-    if (a.hp <= 0) continue;
-    a.spin += dt * 0.1;
-    const d = Math.hypot(s.x - a.x, s.z - a.z);
-    if (d < a.r + SHIP.radius) {
-      damageHull(state, 6, 'asteroid impact', audio);
-      const nx = (s.x - a.x) / (d || 1), nz = (s.z - a.z) / (d || 1);
-      s.vx = nx * 26; s.vz = nz * 26;
-      s.x = a.x + nx * (a.r + SHIP.radius + 1); s.z = a.z + nz * (a.r + SHIP.radius + 1);
+    a.x += a.vx * dt;
+    a.y += a.vy * dt;
+    a.rot += dt * 0.4;
+    if (a.x < -20) a.x = W + 20;
+    if (a.x > W + 20) a.x = -20;
+    if (a.y < 40) a.y = H - 20;
+    if (a.y > H + 20) a.y = 40;
+    if (dist(s.x, s.y, a.x, a.y) < a.r + 13) {
+      state.hull = Math.max(0, state.hull - TUNE.asteroidHits);
+      state.flash = 1;
+      s.vx = (s.x - a.x) * 4;
+      s.vy = (s.y - a.y) * 4;
+      a.vx = -a.vx;
+      a.vy = -a.vy;
+      addLog(state, 'Hull hit — asteroid impact', `-${TUNE.asteroidHits} hull`);
+      if (sfx) sfx.hit();
     }
   }
+  state.flash = Math.max(0, state.flash - dt * 2);
 
-  // --- scanning: hold near an uncharted world
-  const nw = nearestWorld(state);
-  state.scanTarget = nw.dist < scanRange(state) && !nw.world.charted ? nw.world : null;
-  state.scanActive = false;
-  if (state.scanTarget && input.scan && s.fuel > 0) {
-    state.scanActive = true;
-    state.scanTarget.scanP += dt / ECONOMY.scanSeconds;
-    s.fuel = Math.max(0, s.fuel - ECONOMY.scanFuel * dt);
-    if (audio && Math.floor(state.time * 2) !== Math.floor((state.time - dt) * 2)) audio.sonar(state.scanTarget.scanP);
-    if (state.scanTarget.scanP >= 1) {
-      const w = state.scanTarget;
-      w.charted = true; w.scanned = true; w.scanP = 1;
-      state.chartedCount += 1;
-      state.he3 += w.he3; state.ti += w.ti; state.data += 1;
-      state.score += ECONOMY.chartScore;
-      addLog(state, `${w.name} CHARTED — ${w.kind} (+${w.he3} He-3, +${w.ti} Ti)`);
-      addLog(state, `Discovery: ${w.find}`);
-      say(state, `${w.name} CHARTED — ${w.find}`, 4);
-      if (audio) audio.chime();
-    }
-  }
-
-  // --- mining: hold the laser on a nearby asteroid
-  const na = nearestAsteroid(state);
-  state.mineTarget = na.dist < ECONOMY.mineRange ? na.rock : null;
-  state.mineActive = false;
-  if (state.mineTarget && input.mine) {
-    state.mineActive = true;
-    const rate = mineRate(state);
-    const gain3 = ECONOMY.mineHe3PerSec * rate * dt;
-    const gainTi = ECONOMY.mineTiPerSec * rate * dt * (state.mineTarget.rich ? 1.6 : 1);
-    state.he3 += gain3; state.ti += gainTi; state.mined += gain3 + gainTi;
-    state.mineTarget.hp -= dt * 0.55 * rate;
-    if (audio && Math.floor(state.time * 6) !== Math.floor((state.time - dt) * 6)) audio.laser();
-    if (state.mineTarget.hp <= 0) {
-      state.score += 60;
-      addLog(state, `Asteroid depleted (+${state.mineTarget.rich ? 'rich ' : ''}ore, +60 score)`);
-      say(state, 'ASTEROID DEPLETED', 2);
-      if (audio) audio.chime();
-    }
-  }
-
-  // --- supply caches refuel
+  // Supply caches.
   for (const c of state.caches) {
-    if (c.taken) continue;
-    if (Math.hypot(s.x - c.x, s.z - c.z) < 16) {
+    if (!c.taken && dist(s.x, s.y, c.x, c.y) < 26) {
       c.taken = true;
-      s.fuel = Math.min(s.fuelMax, s.fuel + ECONOMY.cacheFuel);
-      state.score += ECONOMY.cacheScore;
-      addLog(state, `Supply cache recovered (+${ECONOMY.cacheFuel} fuel, +${ECONOMY.cacheScore} score)`);
-      say(state, `SUPPLY CACHE +${ECONOMY.cacheFuel} FUEL`, 2.5);
-      if (audio) audio.chime();
+      state.fuel = Math.min(100, state.fuel + TUNE.cacheFuel);
+      state.score += TUNE.cacheScore;
+      addLog(state, 'Supply cache recovered', `+${TUNE.cacheFuel} fuel · +${TUNE.cacheScore} score`);
+      state.floaters.push({ x: c.x, y: c.y - 20, text: `+${TUNE.cacheFuel} FUEL`, t: 0 });
+      if (sfx) sfx.cache();
     }
   }
 
-  // --- station proximity + win check
-  const stD = Math.hypot(s.x - STATION.x, s.z - STATION.z);
-  state.nearStation = stD < ECONOMY.dockRange;
-  if (state.dockOpen && !state.nearStation) state.dockOpen = false;
-  if (state.nearStation && input.dockQueued) { tryDock(state, audio); input.dockQueued = false; }
-  if (input.warpQueued) { tryWarp(state, audio); input.warpQueued = false; }
-  if (state.nearStation && state.chartedCount >= WORLD_COUNT && state.he3 >= TARGET_HE3 && state.ti >= TARGET_TI && !state.dockOpen) {
-    state.screen = SCREEN_WIN;
-    state.score += 500;
-    addLog(state, `Docked at Haven Ring — survey complete! Final score ${Math.floor(state.score)}`);
-    if (audio) audio.dock();
+  // Floaters fade.
+  for (const f of state.floaters) f.t += dt;
+  state.floaters = state.floaters.filter((f) => f.t < 1.4);
+
+  // Default banner when nothing is active.
+  if (!state.scan && !state.mine && !state.warp) {
+    if (state.fuel <= 0) state.banner = 'FUEL EMPTY — FIND A SUPPLY CACHE';
+    else if (state.fuel < 20) state.banner = 'LOW FUEL — FIND A SUPPLY CACHE';
+    else state.banner = 'SURVEY THE SECTOR — CHART 6 WORLDS';
   }
 
-  if (audio) audio.setEngine(Math.min(1, s.speed / SHIP.boostSpeed), boosting);
+  if (state.hull <= 0) {
+    state.phase = 'over';
+    if (sfx) sfx.over();
+  }
+}
+
+// View centre for the current scene (hero planet / world / station).
+export function viewCentre(state) {
+  return worldById(state.view).view;
+}
+
+export function heroWorld(state) {
+  return worldById(state.view);
 }
